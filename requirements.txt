@@ -1,0 +1,6 @@
+numpy>=1.26
+pydantic>=2.0
+pydantic-settings>=2.0
+groq>=0.9
+flask>=3.0
+pypdf>=4.0

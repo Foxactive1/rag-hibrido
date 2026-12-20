@@ -1,0 +1,151 @@
+"""Testes da camada web: contrato dos templates, upload e segurança."""
+import io
+
+import pytest
+
+from app import create_app
+from ingestao import extrair_texto_pdf, fatiar_texto
+
+
+def pdf_minimo(texto: str) -> bytes:
+    """PDF válido de uma página com o texto dado (sem dependências)."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({texto}) Tj ET".encode()
+    objetos = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    saida = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, corpo in enumerate(objetos, 1):
+        offsets.append(len(saida))
+        saida += f"{i} 0 obj\n".encode() + corpo + b"\nendobj\n"
+    xref = len(saida)
+    saida += f"xref\n0 {len(objetos) + 1}\n".encode()
+    saida += b"0000000000 65535 f \n"
+    for off in offsets:
+        saida += f"{off:010d} 00000 n \n".encode()
+    saida += (
+        f"trailer\n<< /Size {len(objetos) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref}\n%%EOF"
+    ).encode()
+    return bytes(saida)
+
+
+@pytest.fixture()
+def cliente(tmp_path):
+    app = create_app(
+        db_path=str(tmp_path / "docs.db"),
+        index_path=str(tmp_path / "index.npy"),
+        admin_token="segredo-teste",
+        seed_demo=True,
+    )
+    app.config["TESTING"] = True
+    return app.test_client()
+
+
+def test_paginas_e_health(cliente):
+    assert cliente.get("/").status_code == 200
+    assert cliente.get("/admin").status_code == 200
+    health = cliente.get("/health").get_json()
+    assert health["status"] == "ok" and health["documentos"] == 4
+
+
+def test_chat_contrato_do_template(cliente):
+    resp = cliente.post("/api/chat", json={"mensagem": "Quais foram as vendas de 2023?"})
+    assert resp.status_code == 200
+    dados = resp.get_json()
+    for campo in ("resposta", "estrategia_adotada", "fontes_usadas",
+                  "tempo_execucao_ms"):
+        assert campo in dados
+    assert dados["fontes_usadas"] >= 1
+    assert "2023" in dados["resposta"]
+
+
+def test_chat_validacao(cliente):
+    assert cliente.post("/api/chat", json={"mensagem": "  "}).status_code == 400
+    assert cliente.post("/api/chat", json={}).status_code == 400
+    grande = cliente.post("/api/chat", json={"mensagem": "x" * 2001})
+    assert grande.status_code == 400
+    assert "erro" in grande.get_json()
+
+
+def _upload(cliente, conteudo, nome="doc.pdf", token="segredo-teste"):
+    headers = {"X-Admin-Token": token} if token else {}
+    return cliente.post(
+        "/admin/upload",
+        data={
+            "arquivo_pdf": (io.BytesIO(conteudo), nome),
+            "categoria": "suporte",
+            "autor": "Equipe",
+        },
+        headers=headers,
+        content_type="multipart/form-data",
+    )
+
+
+def test_upload_exige_token(cliente):
+    pdf = pdf_minimo("conteudo de teste")
+    assert _upload(cliente, pdf, token=None).status_code == 401
+    assert _upload(cliente, pdf, token="errado").status_code == 401
+
+
+def test_upload_pdf_indexa_e_chat_encontra(cliente):
+    pdf = pdf_minimo("O prazo de troca do produto e de trinta dias corridos")
+    resp = _upload(cliente, pdf, nome="politica.pdf")
+    assert resp.status_code == 200
+    dados = resp.get_json()
+    assert dados["chunks_total"] == 1
+    assert cliente.get("/health").get_json()["documentos"] == 5
+
+    chat = cliente.post(
+        "/api/chat", json={"mensagem": "qual o prazo de troca do produto?"}
+    ).get_json()
+    assert "trinta dias" in chat["resposta"]
+
+
+def test_upload_repetido_nao_duplica(cliente):
+    pdf = pdf_minimo("documento repetido para teste de deduplicacao")
+    assert _upload(cliente, pdf).get_json()["chunks_total"] == 1
+    segunda = _upload(cliente, pdf)
+    assert segunda.get_json()["chunks_total"] == 0
+    assert cliente.get("/health").get_json()["documentos"] == 5
+
+
+def test_upload_rejeita_nao_pdf(cliente):
+    assert _upload(cliente, b"texto puro", nome="doc.txt").status_code == 400
+    # Extensão .pdf mas conteúdo falso: magic bytes barram.
+    assert _upload(cliente, b"nao sou pdf", nome="falso.pdf").status_code == 422
+
+
+def test_persistencia_entre_subidas(tmp_path):
+    kwargs = dict(
+        db_path=str(tmp_path / "docs.db"),
+        index_path=str(tmp_path / "index.npy"),
+        admin_token="t",
+        seed_demo=False,
+    )
+    app1 = create_app(**kwargs)
+    cliente1 = app1.test_client()
+    _upload(cliente1, pdf_minimo("persistencia entre reinicios do servidor"), token="t")
+
+    app2 = create_app(**kwargs)  # "reinicia": relê SQLite + índice .npy
+    cliente2 = app2.test_client()
+    assert cliente2.get("/health").get_json()["documentos"] == 1
+    chat = cliente2.post(
+        "/api/chat", json={"mensagem": "persistencia entre reinicios"}
+    ).get_json()
+    assert "persistencia" in chat["resposta"]
+
+
+def test_ingestao_fatiamento_e_erros():
+    texto = ". ".join(f"Frase numero {i} sobre vendas" for i in range(80)) + "."
+    chunks = fatiar_texto(texto, tamanho=300, sobreposicao=50)
+    assert len(chunks) > 3
+    assert all(len(c) <= 300 for c in chunks)
+    assert fatiar_texto("curto") == ["curto"]
+    with pytest.raises(ValueError):
+        extrair_texto_pdf(b"isto nao e pdf")

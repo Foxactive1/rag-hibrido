@@ -1,0 +1,260 @@
+"""Aplicação web Flask: chat + painel admin de upload de PDF.
+
+Implementa exatamente o contrato que os templates esperam:
+- ``GET  /``              -> templates/index.html
+- ``GET  /admin``         -> templates/admin.html
+- ``POST /api/chat``      {mensagem} -> {resposta, estrategia_adotada,
+                           fontes_usadas, tempo_execucao_ms, confianca}
+- ``POST /admin/upload``  multipart (arquivo_pdf, categoria, autor)
+                           -> {mensagem, chunks_total}
+- ``GET  /health``        -> {status, documentos}
+
+Segurança:
+- Upload exige ``X-Admin-Token`` quando ``ADMIN_TOKEN`` está definido;
+  sem token configurado, só aceita requisição de localhost. Painel
+  admin aberto na internet é porta para envenenar a base.
+- PDF validado por magic bytes, tamanho máximo de 10 MB, nome do
+  arquivo nunca usado como caminho.
+- Mensagem do chat com limite de tamanho; erros sempre em JSON
+  ``{erro: ...}``, que é o que o frontend sabe exibir.
+
+Persistência: documentos no SQLite (``RAG_DB_PATH``, padrão
+``documents.db``) e vetores em ``RAG_INDEX_PATH`` (padrão
+``vector_index.npy``), recarregados na subida. O ``annoy_id`` liga o
+chunk nas duas fontes.
+"""
+import hashlib
+import hmac
+import logging
+import os
+import threading
+from typing import Optional
+
+import numpy as np
+from flask import Flask, jsonify, render_template, request
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.utils import secure_filename
+
+from answer_builder import AnswerBuilder
+from config import settings
+from embedder import HashingEmbedder
+from ingestao import extrair_texto_pdf, fatiar_texto
+from main import DIMENSION, DOCUMENTOS_EXEMPLO
+from nl_parser import NLParser
+from planner import QueryPlanner
+from query_engine import QueryEngine
+from ranker import Ranker
+from sql_engine import SQLEngine
+from vector_engine import VectorEngine
+
+logger = logging.getLogger(__name__)
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_MENSAGEM = 2000
+_LOCALHOST = {"127.0.0.1", "::1", "localhost"}
+
+
+class BaseConhecimento:
+    """SQLite + índice vetorial persistidos, com ingestão de chunks."""
+
+    def __init__(self, db_path: str, index_path: str, embedder: HashingEmbedder):
+        self.sql = SQLEngine(db_path=db_path)
+        self.vector = VectorEngine(dimension=embedder.dimension)
+        self.embedder = embedder
+        self.index_path = index_path
+        self._lock = threading.Lock()
+        self._carregar()
+
+    def _carregar(self) -> None:
+        documentos = self.sql.fetch_all()
+        if documentos and os.path.exists(self.index_path):
+            matriz = np.load(self.index_path)
+            if matriz.ndim == 2 and len(matriz) == len(documentos) and \
+                    matriz.shape[1] == self.embedder.dimension:
+                self.vector.index = self.vector._normalizar(matriz.astype(float))
+                self.vector.metadata_store = {
+                    doc.annoy_id: {**doc.metadata, "text": doc.text}
+                    for doc in documentos
+                }
+                return
+            logger.warning("Índice salvo incompatível com o banco; re-embeddando")
+        if documentos:
+            # Banco sem índice (ou índice inválido): reconstrói dos textos.
+            self.vector.add_embeddings(
+                self.embedder.embed_many([d.text for d in documentos]),
+                metadatas=[{**d.metadata, "text": d.text} for d in documentos],
+            )
+            self._salvar_indice()
+
+    def _salvar_indice(self) -> None:
+        if self.vector.index is not None:
+            temporario = self.index_path + ".tmp.npy"
+            np.save(temporario, self.vector.index)
+            os.replace(temporario, self.index_path)
+
+    def ingerir_chunks(self, chunks, metadados_base) -> int:
+        with self._lock:
+            ids = self.vector.add_embeddings(
+                self.embedder.embed_many(chunks),
+                metadatas=[{**metadados_base, "text": c} for c in chunks],
+            )
+            for annoy_id, chunk in zip(ids, chunks):
+                self.sql.add_document(
+                    text=chunk,
+                    metadata=dict(metadados_base),
+                    annoy_id=annoy_id,
+                    document_id=annoy_id + 1,
+                )
+            self._salvar_indice()
+            return len(chunks)
+
+    def ja_ingerido(self, hash_arquivo: str) -> bool:
+        return any(
+            doc.metadata.get("arquivo_hash") == hash_arquivo
+            for doc in self.sql.fetch_all()
+        )
+
+
+def create_app(
+    db_path: Optional[str] = None,
+    index_path: Optional[str] = None,
+    admin_token: Optional[str] = None,
+    seed_demo: Optional[bool] = None,
+) -> Flask:
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+    if settings.flask_secret_key:
+        app.secret_key = settings.flask_secret_key
+
+    embedder = HashingEmbedder(dimension=DIMENSION)
+    base = BaseConhecimento(
+        db_path=db_path or os.getenv("RAG_DB_PATH", "documents.db"),
+        index_path=index_path or os.getenv("RAG_INDEX_PATH", "vector_index.npy"),
+        embedder=embedder,
+    )
+    token_configurado = (
+        admin_token if admin_token is not None
+        else (settings.admin_token or os.getenv("ADMIN_TOKEN"))
+    )
+    semear = (
+        seed_demo if seed_demo is not None
+        else os.getenv("RAG_SEED_DEMO", "1") == "1"
+    )
+    if semear and base.sql.count() == 0:
+        for doc in DOCUMENTOS_EXEMPLO:
+            base.ingerir_chunks([doc["text"]], dict(doc["metadata"]))
+
+    engine = QueryEngine(
+        parser=NLParser(),
+        planner=QueryPlanner(),
+        vector_engine=base.vector,
+        sql_engine=base.sql,
+        ranker=Ranker(),
+        answer_builder=AnswerBuilder(),
+        enable_async=True,
+    )
+    app.extensions["rag_base"] = base
+    app.extensions["rag_engine"] = engine
+
+    # ------------------------------------------------------------------
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    @app.get("/admin")
+    def admin():
+        return render_template("admin.html")
+
+    @app.get("/health")
+    def health():
+        return jsonify(status="ok", documentos=base.sql.count())
+
+    @app.post("/api/chat")
+    def chat():
+        dados = request.get_json(silent=True) or {}
+        mensagem = str(dados.get("mensagem", "")).strip()
+        if not mensagem:
+            return jsonify(erro="Mensagem vazia"), 400
+        if len(mensagem) > MAX_MENSAGEM:
+            return jsonify(erro=f"Mensagem acima de {MAX_MENSAGEM} caracteres"), 400
+        resultado = engine.query(mensagem, embedder.embed(mensagem))
+        if resultado.errors:
+            return jsonify(erro="Erro ao processar a pergunta"), 500
+        return jsonify(
+            resposta=resultado.answer["text"],
+            estrategia_adotada=resultado.execution_plan.strategy.value,
+            fontes_usadas=len(resultado.documents),
+            tempo_execucao_ms=resultado.execution_time_ms,
+            confianca=resultado.answer.get("confidence", 0.0),
+            modo_resposta=resultado.answer.get("mode", "template"),
+            citacoes=resultado.answer.get("citations", []),
+            fontes=[
+                {"id": d.document_id, "trecho": d.text[:200], "score": d.score}
+                for d in resultado.documents
+            ],
+        )
+
+    @app.post("/admin/upload")
+    def upload():
+        if token_configurado:
+            enviado = request.headers.get("X-Admin-Token", "")
+            if not hmac.compare_digest(enviado, token_configurado):
+                return jsonify(erro="Token de admin inválido ou ausente"), 401
+        elif request.remote_addr not in _LOCALHOST:
+            return jsonify(
+                erro="Upload desabilitado remotamente: defina ADMIN_TOKEN"
+            ), 403
+
+        arquivo = request.files.get("arquivo_pdf")
+        if arquivo is None or not arquivo.filename:
+            return jsonify(erro="Nenhum arquivo enviado"), 400
+        nome = secure_filename(arquivo.filename)
+        if not nome.lower().endswith(".pdf"):
+            return jsonify(erro="Envie um arquivo .pdf"), 400
+
+        conteudo = arquivo.read()
+        if not conteudo:
+            return jsonify(erro="Arquivo vazio"), 400
+        hash_arquivo = hashlib.sha256(conteudo).hexdigest()
+        if base.ja_ingerido(hash_arquivo):
+            return jsonify(
+                mensagem="Este PDF já estava indexado; nada duplicado.",
+                chunks_total=0,
+            )
+
+        try:
+            texto = extrair_texto_pdf(conteudo)
+            chunks = fatiar_texto(texto)
+        except ValueError as exc:
+            return jsonify(erro=str(exc)), 422
+        if not chunks:
+            return jsonify(erro="Nenhum texto aproveitável no PDF"), 422
+
+        metadados = {
+            "categoria": (request.form.get("categoria") or "").strip() or "geral",
+            "author": (request.form.get("autor") or "").strip() or "desconhecido",
+            "arquivo": nome,
+            "arquivo_hash": hash_arquivo,
+        }
+        total = base.ingerir_chunks(chunks, metadados)
+        return jsonify(
+            mensagem=f"Documento '{nome}' processado e indexado.",
+            chunks_total=total,
+        )
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def arquivo_grande(_erro):
+        return jsonify(erro="Arquivo acima do limite de 10 MB"), 413
+
+    @app.errorhandler(404)
+    def nao_encontrado(_erro):
+        if request.path.startswith(("/api/", "/admin/")):
+            return jsonify(erro="Rota não encontrada"), 404
+        return _erro
+
+    return app
+
+
+if __name__ == "__main__":
+    porta = int(os.getenv("PORT", "5000"))
+    create_app().run(host="127.0.0.1", port=porta)

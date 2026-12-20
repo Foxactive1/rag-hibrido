@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Painel Admin - Base de Conhecimento Híbrida</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5 mb-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <div class="card shadow border-0">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Alimentar IA & Base SQL (Upload de PDF)</h5>
+                    <a href="/" class="btn btn-outline-light btn-sm">Ir para o Chat</a>
+                </div>
+                <div class="card-body">
+                    <p class="text-muted">Faça o upload de PDFs informativos. O sistema vai fatiar o texto, gerar os embeddings vetoriais locais e indexar o conteúdo no SQLite para consultas estruturadas.</p>
+                    
+                    <form id="uploadForm">
+                        <div class="mb-3">
+                            <label for="arquivoPdf" class="form-label">Selecione o arquivo PDF</label>
+                            <input class="form-control" type="file" id="arquivoPdf" accept=".pdf" required>
+                        </div>
+                        
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="categoria" class="form-label">Categoria (Filtro SQL)</label>
+                                <input type="text" class="form-control" id="categoria" placeholder="Ex: suporte, vendas, financeiro">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="autor" class="form-label">Autor / Origem</label>
+                                <input type="text" class="form-control" id="autor" placeholder="Ex: Equipe de Produtos">
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="adminToken" class="form-label">Token de admin</label>
+                            <input type="password" class="form-control" id="adminToken" placeholder="Necessário se o servidor tiver ADMIN_TOKEN" autocomplete="current-password">
+                        </div>
+
+                        <button type="submit" class="btn btn-success w-100 py-2" id="btnUpload">
+                            Processar e Indexar Documento
+                        </button>
+                    </form>
+                    
+                    <div id="mensagemRetorno" class="mt-3"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const fileInput = document.getElementById('arquivoPdf');
+        const categoriaInput = document.getElementById('categoria').value;
+        const autorInput = document.getElementById('autor').value;
+        const btnUpload = document.getElementById('btnUpload');
+        const mensagemRetorno = document.getElementById('mensagemRetorno');
+        
+        if (fileInput.files.length === 0) return;
+        
+        const formData = new FormData();
+        formData.append('arquivo_pdf', fileInput.files[0]);
+        formData.append('categoria', categoriaInput);
+        formData.append('autor', autorInput);
+        
+        btnUpload.disabled = true;
+        btnUpload.innerText = "Lendo PDF, gerando vetores e salvando no SQL...";
+        mensagemRetorno.replaceChildren();
+        
+        try {
+            const token = document.getElementById('adminToken').value.trim();
+            const response = await fetch('/admin/upload', {
+                method: 'POST',
+                headers: token ? { 'X-Admin-Token': token } : {},
+                body: formData
+            });
+            
+            const result = await response.json().catch(() => ({}));
+            const alerta = document.createElement('div');
+            if (response.ok) {
+                alerta.className = 'alert alert-success';
+                alerta.textContent = `${result.mensagem} (Chunks criados: ${result.chunks_total})`;
+                document.getElementById('uploadForm').reset();
+            } else {
+                alerta.className = 'alert alert-danger';
+                alerta.textContent = result.erro || 'Erro desconhecido no servidor.';
+            }
+            mensagemRetorno.replaceChildren(alerta);
+        } catch (error) {
+            const alerta = document.createElement('div');
+            alerta.className = 'alert alert-danger';
+            alerta.textContent = 'Erro de comunicação com o servidor.';
+            mensagemRetorno.replaceChildren(alerta);
+        } finally {
+            btnUpload.disabled = false;
+            btnUpload.innerText = "Processar e Indexar Documento";
+        }
+    });
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
