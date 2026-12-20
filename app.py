@@ -37,7 +37,7 @@ from werkzeug.utils import secure_filename
 
 from answer_builder import AnswerBuilder
 from config import settings
-from embedder import HashingEmbedder
+from embedder import build_embedder
 from ingestao import extrair_texto_pdf, fatiar_texto
 from main import DIMENSION, DOCUMENTOS_EXEMPLO
 from nl_parser import NLParser
@@ -57,7 +57,7 @@ _LOCALHOST = {"127.0.0.1", "::1", "localhost"}
 class BaseConhecimento:
     """SQLite + índice vetorial persistidos, com ingestão de chunks."""
 
-    def __init__(self, db_path: str, index_path: str, embedder: HashingEmbedder):
+    def __init__(self, db_path: str, index_path: str, embedder):
         self.sql = SQLEngine(db_path=db_path)
         self.vector = VectorEngine(dimension=embedder.dimension)
         self.embedder = embedder
@@ -126,7 +126,7 @@ def create_app(
     if settings.flask_secret_key:
         app.secret_key = settings.flask_secret_key
 
-    embedder = HashingEmbedder(dimension=DIMENSION)
+    embedder = build_embedder(dimension=DIMENSION)
     base = BaseConhecimento(
         db_path=db_path or os.getenv("RAG_DB_PATH", "documents.db"),
         index_path=index_path or os.getenv("RAG_INDEX_PATH", "vector_index.npy"),

@@ -13,7 +13,7 @@ Correções em relação ao main enviado:
 import asyncio
 
 from answer_builder import AnswerBuilder
-from embedder import HashingEmbedder
+from embedder import build_embedder
 from nl_parser import NLParser
 from planner import QueryPlanner
 from query_engine import QueryEngine
@@ -48,10 +48,10 @@ DOCUMENTOS_EXEMPLO = [
 ]
 
 
-def build_engine(enable_async: bool = True) -> tuple[QueryEngine, HashingEmbedder]:
-    embedder = HashingEmbedder(dimension=DIMENSION)
+def build_engine(enable_async: bool = True):
+    embedder = build_embedder(dimension=DIMENSION)
     sql_engine = SQLEngine(db_path=":memory:")
-    vector_engine = VectorEngine(dimension=DIMENSION)
+    vector_engine = VectorEngine(dimension=embedder.dimension)
 
     textos = [doc["text"] for doc in DOCUMENTOS_EXEMPLO]
     ids = vector_engine.add_embeddings(
