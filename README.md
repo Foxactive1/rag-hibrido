@@ -82,7 +82,11 @@ Qualidade:
 
 - Sem `GROQ_API_KEY`, a resposta é extrato por template. Com a chave,
   a síntese é feita pela LLM citando as fontes [1], [2]...
-- O `HashingEmbedder` é lexical (bag-of-words), não semântico.
+- O `HashingEmbedder` é lexical (bag-of-words), não semântico. Para
+  busca semântica local: `ollama pull nomic-embed-text` e
+  `EMBEDDER=ollama` no `.env` (módulo `ollama_embedder.py`, compartilhado
+  com o innova-mentor-local). Índice salvo em outra dimensão é
+  reconstruído automaticamente na carga.
 - O índice vetorial é NumPy em memória (busca exata); para escala,
   troque o `VectorEngine` por FAISS/pgvector mantendo a interface.
 - `entities` do parser continua vazio; a confiança é heurística.

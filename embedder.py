@@ -12,9 +12,12 @@ configurada no VectorEngine.
 """
 import hashlib
 import math
+import os
 import re
 import unicodedata
-from typing import List
+from typing import List, Union
+
+from ollama_embedder import OllamaEmbedder
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -44,3 +47,19 @@ class HashingEmbedder:
 
     def embed_many(self, textos: List[str]) -> List[List[float]]:
         return [self.embed(t) for t in textos]
+
+
+def build_embedder(dimension: int = 384) -> Union[HashingEmbedder, OllamaEmbedder]:
+    """Escolhe o embedder por ambiente.
+
+    EMBEDDER=hashing (default): lexical, offline, demo/Termux.
+    EMBEDDER=ollama: semântico local via Ollama (EMBED_MODEL, default
+    nomic-embed-text; baixe com ``ollama pull nomic-embed-text``).
+    A dimensão é a do modelo; índice salvo em outra dimensão é
+    reconstruído automaticamente na carga (app.BaseConhecimento).
+    """
+    if os.environ.get("EMBEDDER", "hashing").strip().lower() == "ollama":
+        embedder = OllamaEmbedder()
+        _ = embedder.dimension  # falha cedo, com erro claro, se Ollama/modelo faltar
+        return embedder
+    return HashingEmbedder(dimension=dimension)
