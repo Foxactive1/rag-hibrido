@@ -38,12 +38,12 @@ class VectorEngine:
     # Construção do índice
     # ------------------------------------------------------------------
     def add_embeddings(
+        self,
+        embeddings: Sequence[Sequence[float]],
+        metadatas: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> List[int]:
+        """Adiciona vetores ao índice e devolve os ids atribuídos."""
         with self._lock:
-            self,
-            embeddings: Sequence[Sequence[float]],
-            metadatas: Optional[Sequence[Dict[str, Any]]] = None,
-        ) -> List[int]:
-            """Adiciona vetores ao índice e devolve os ids atribuídos."""
             matriz = self._validar_matriz(embeddings)
             inicio = 0 if self.index is None else len(self.index)
             normalizada = self._normalizar(matriz)
@@ -58,8 +58,8 @@ class VectorEngine:
             return ids
 
     def load_index(self, index_path: Optional[str] = None) -> None:
+        """Carrega índice de um .npy; sem caminho, cria o mock de demo."""
         with self._lock:
-            """Carrega índice de um .npy; sem caminho, cria o mock de demo."""
             start = time.time()
             if index_path:
                 matriz = np.load(index_path)
@@ -75,10 +75,10 @@ class VectorEngine:
     # Busca
     # ------------------------------------------------------------------
     def search(
+        self, embedding: Sequence[float], top_k: int = 20
+    ) -> List[Tuple[int, float]]:
+        """Busca vetorial com cache; score é o cosseno em [-1, 1]."""
         with self._lock:
-            self, embedding: Sequence[float], top_k: int = 20
-        ) -> List[Tuple[int, float]]:
-            """Busca vetorial com cache; score é o cosseno em [-1, 1]."""
             if self.index is None or len(self.index) == 0:
                 raise ValueError("Índice não carregado")
             vetor = self._validar_vetor(embedding)
@@ -90,7 +90,7 @@ class VectorEngine:
             self._cache_misses += 1
 
             consulta = vetor / (np.linalg.norm(vetor) or 1.0)
-            scores = self.index @ consulta  # cosseno contra o índice inteiro
+            scores = self.index @ consulta
             k = max(1, min(int(top_k), len(scores)))
             melhores = np.argpartition(-scores, k - 1)[:k]
             melhores = melhores[np.argsort(-scores[melhores])]
