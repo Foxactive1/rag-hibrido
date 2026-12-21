@@ -308,6 +308,13 @@ def create_app(
             chunks_total=total,
         )
 
+    @app.errorhandler(EmbedderUnavailable)
+    def embeddings_indisponiveis(erro):
+        logger.error("Provedor de embeddings indisponível durante uma requisição: %s", erro)
+        return jsonify(
+            erro="O serviço de embeddings está temporariamente indisponível. Tente novamente em instantes."
+        ), 503
+
     @app.errorhandler(429)
     def limite_excedido(_erro):
         return jsonify(erro="Limite de requisições excedido. Tente novamente mais tarde."), 429
