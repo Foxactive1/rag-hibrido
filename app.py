@@ -95,12 +95,24 @@ class BaseConhecimento:
             self._salvar_indice()
 
     def _salvar_indice(self) -> None:
-        if self.vector.index is not None:
+        # O índice é cache reconstruível dos textos do banco: se o caminho
+        # não for gravável (ex.: RAG_INDEX_PATH=/var/data/... sem disco
+        # montado no Render), registra e segue. Cache não pode derrubar
+        # o deploy nem a ingestão.
+        if self.vector.index is None:
+            return
+        try:
             diretorio = os.path.dirname(os.path.abspath(self.index_path))
             os.makedirs(diretorio, exist_ok=True)
             temporario = self.index_path + ".tmp.npy"
             np.save(temporario, self.vector.index)
             os.replace(temporario, self.index_path)
+        except OSError as exc:
+            logger.warning(
+                "Não foi possível salvar o índice em %s (%s); "
+                "seguindo sem cache de vetores",
+                self.index_path, exc,
+            )
 
     def ingerir_chunks(self, chunks, metadados_base) -> int:
         with self._lock:

@@ -334,3 +334,17 @@ def test_sql_cria_diretorio_do_banco(tmp_path):
     engine.add_document("doc", {"ano": 2026}, annoy_id=0, document_id=1)
     assert caminho.exists()
     assert engine.count() == 1
+
+
+def test_indice_nao_gravavel_nao_derruba_app(tmp_path):
+    # Regressão Render: RAG_INDEX_PATH=/var/data/... sem permissão
+    # derrubava o deploy no _salvar_indice. Índice é cache: app sobe.
+    from app import create_app
+
+    app = create_app(
+        db_path=str(tmp_path / "documents.db"),
+        index_path="/proc/rag-sem-permissao/vector_index.npy",
+    )
+    resposta = app.test_client().get("/health")
+    assert resposta.status_code == 200
+    assert resposta.get_json()["documentos"] == 4
