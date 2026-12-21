@@ -104,10 +104,15 @@ class QueryPlanner:
         # pequena); exploratório aceita vizinhos mais distantes. Os
         # valores originais estavam invertidos em relação a essa leitura
         # e, como o threshold nunca era aplicado, ninguém percebeu.
+        # Recalibrado para embeddings semânticos reais (Jina/Ollama):
+        # cosseno útil fica entre ~0,25 e ~0,85. Os valores anteriores
+        # eram da era do hashing, cujos scores inflados passavam de 0,7
+        # até para documento irrelevante; com eles, pergunta factual
+        # voltava com 1 fonte só em produção.
         thresholds = {
-            Intent.FACTUAL: 0.6,
-            Intent.EXPLORATORY: 0.95,
-            Intent.PROCEDURAL: 0.9,
+            Intent.FACTUAL: 0.75,
+            Intent.EXPLORATORY: 0.9,
+            Intent.PROCEDURAL: 0.85,
             Intent.GENERAL: 0.85,
         }
         return thresholds.get(intent, 0.85)

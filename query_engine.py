@@ -181,7 +181,18 @@ class QueryEngine:
         threshold = plan.vector.get("distance_threshold")
         if threshold is not None:
             score_minimo = 1.0 - float(threshold)
-            resultados = [r for r in resultados if r.vector_score >= score_minimo]
+            filtrados = [r for r in resultados if r.vector_score >= score_minimo]
+            # Threshold não pode deixar a síntese faminta: se filtrou
+            # abaixo do número de fontes, completa com os melhores
+            # restantes acima de um piso mínimo de relevância.
+            minimo = settings.ranking_top_n_sources
+            if len(filtrados) < minimo:
+                restantes = [
+                    r for r in resultados
+                    if r not in filtrados and r.vector_score >= 0.1
+                ]
+                filtrados = (filtrados + restantes)[:minimo]
+            resultados = filtrados
         return resultados
 
     def _buscar_sql(

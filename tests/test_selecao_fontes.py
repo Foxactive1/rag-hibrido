@@ -46,3 +46,25 @@ def test_vizinhos_do_mesmo_arquivo_entram_no_texto():
     meio.metadata = {"arquivo_hash": "abc"}
     selecionados = engine._selecionar_fontes([meio])
     assert selecionados[0].text == "antes\nmeio\ndepois"
+
+
+def test_threshold_nao_deixa_sintese_com_uma_fonte():
+    # Regressão produção: pergunta factual com embeddings semânticos
+    # voltava com 1 fonte; o piso completa até o número de fontes.
+    from query_engine import QueryEngine
+    from tipos import ExecutionPlan, Strategy, VectorResult
+    from vector_engine import VectorEngine
+    import numpy as np
+
+    vector = VectorEngine(dimension=2)
+    angulos = np.linspace(0, 1.4, 10)  # cossenos de 1.0 até ~0,17
+    vector.index = np.stack([np.cos(angulos), np.sin(angulos)], axis=1)
+    vector.metadata_store = {i: {"text": f"doc {i}"} for i in range(10)}
+    engine = QueryEngine(vector_engine=vector, enable_async=False)
+    plan = ExecutionPlan(
+        strategy=Strategy.VECTOR_ONLY,
+        vector={"enabled": True, "top_k": 10, "distance_threshold": 0.35},
+        sql={"enabled": False},
+    )
+    resultados = engine._buscar_vetor([1.0, 0.0], plan)
+    assert len(resultados) == settings.ranking_top_n_sources
