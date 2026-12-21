@@ -41,7 +41,8 @@ from werkzeug.utils import secure_filename
 
 from answer_builder import AnswerBuilder
 from config import settings
-from embedder import build_embedder
+from embedder import HashingEmbedder, build_embedder
+from api_embedder import EmbedderUnavailable
 from ingestao import extrair_texto_pdf, fatiar_texto
 from main import DIMENSION, DOCUMENTOS_EXEMPLO
 from nl_parser import NLParser
@@ -159,13 +160,42 @@ def create_app(
     if settings.flask_secret_key:
         app.secret_key = settings.flask_secret_key
 
+    caminho_db = db_path or os.getenv("RAG_DB_PATH", "documents.db")
+    caminho_indice = index_path or os.getenv("RAG_INDEX_PATH", "vector_index.npy")
+    url_banco = database_url or os.getenv("DATABASE_URL")
     embedder = build_embedder(dimension=DIMENSION)
-    base = BaseConhecimento(
-        db_path=db_path or os.getenv("RAG_DB_PATH", "documents.db"),
-        index_path=index_path or os.getenv("RAG_INDEX_PATH", "vector_index.npy"),
-        embedder=embedder,
-        database_url=database_url or os.getenv("DATABASE_URL"),
-    )
+
+    try:
+        base = BaseConhecimento(
+            db_path=caminho_db,
+            index_path=caminho_indice,
+            embedder=embedder,
+            database_url=url_banco,
+        )
+    except EmbedderUnavailable as exc:
+        # A indisponibilidade temporária da API não deve impedir o Flask
+        # de iniciar. O fallback reconstrói o índice a partir dos textos
+        # persistidos, mantendo os documentos e seus metadados no SQL.
+        fallback = os.getenv("EMBEDDER_FALLBACK", "hashing").strip().lower()
+        provedor_api = os.getenv("EMBEDDER", "hashing").strip().lower() in ("api", "jina")
+        if not provedor_api or fallback != "hashing":
+            raise
+        logger.warning(
+            "Provedor de embeddings indisponível (%s). "
+            "Ativando fallback lexical HashingEmbedder e reconstruindo o índice.",
+            exc,
+        )
+        embedder = HashingEmbedder(dimension=DIMENSION)
+        base = BaseConhecimento(
+            db_path=caminho_db,
+            index_path=caminho_indice,
+            embedder=embedder,
+            database_url=url_banco,
+        )
+
+    # O embedder efetivo pode ser o fallback; consultas e uploads precisam
+    # usar exatamente o mesmo modelo/dimensão empregado na reconstrução.
+    embedder = base.embedder
     token_configurado = (
         admin_token if admin_token is not None
         else (settings.admin_token or os.getenv("ADMIN_TOKEN"))
