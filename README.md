@@ -128,3 +128,19 @@ Garantias:
   template, sem quebrar a resposta.
 - `ENABLE_LLM_SYNTHESIS=false` desliga a síntese; `SYNTHESIS_MAX_TOKENS`
   limita o tamanho da resposta.
+
+## Hardening operacional
+
+Esta branch adiciona limites de requisição para API/chat/upload (Flask-Limiter),
+proteção da extração de PDF (200 páginas e 2.000.000 caracteres), bloqueio de
+PDFs criptografados e sincronização thread-safe das operações de leitura/escrita
+do índice NumPy dentro do mesmo processo.
+
+Consulte [docs/OPERACAO_PRODUCAO.md](docs/OPERACAO_PRODUCAO.md) antes do deploy.
+Em produção com Neon, desative a base demonstrativa (`RAG_SEED_DEMO=0`) e use
+Redis compartilhado para rate limiting distribuído.
+
+**Limitação ainda existente:** o índice NumPy não é compartilhado entre workers
+ou instâncias. Até a migração e validação do pgvector, mantenha uma única
+instância/worker. O PostgreSQL continua sendo a fonte persistente dos textos;
+o arquivo vetorial é apenas cache reconstruível.

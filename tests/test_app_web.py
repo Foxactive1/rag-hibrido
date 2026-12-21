@@ -4,6 +4,7 @@ import io
 import pytest
 
 from app import create_app
+import ingestao
 from ingestao import extrair_texto_pdf, fatiar_texto
 
 
@@ -149,3 +150,15 @@ def test_ingestao_fatiamento_e_erros():
     assert fatiar_texto("curto") == ["curto"]
     with pytest.raises(ValueError):
         extrair_texto_pdf(b"isto nao e pdf")
+
+
+def test_pdf_rejeita_excesso_de_paginas(monkeypatch):
+    monkeypatch.setattr(ingestao, "MAX_PDF_PAGES", 0)
+    with pytest.raises(ValueError, match="páginas"):
+        extrair_texto_pdf(pdf_minimo("conteudo"))
+
+
+def test_pdf_rejeita_excesso_de_texto_extraido(monkeypatch):
+    monkeypatch.setattr(ingestao, "MAX_EXTRACTED_CHARS", 3)
+    with pytest.raises(ValueError, match="caracteres extraídos"):
+        extrair_texto_pdf(pdf_minimo("conteudo maior que o limite"))

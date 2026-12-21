@@ -10,13 +10,31 @@ from typing import List
 
 from pypdf import PdfReader
 
+MAX_PDF_PAGES = 200
+MAX_EXTRACTED_CHARS = 2_000_000
+
 
 def extrair_texto_pdf(conteudo: bytes) -> str:
     if not conteudo.startswith(b"%PDF"):
         raise ValueError("Arquivo não é um PDF válido")
     try:
-        leitor = PdfReader(io.BytesIO(conteudo))
-        paginas = [(pagina.extract_text() or "") for pagina in leitor.pages]
+        leitor = PdfReader(io.BytesIO(conteudo), strict=False)
+        if leitor.is_encrypted:
+            raise ValueError("PDF protegido por senha não pode ser indexado")
+        if len(leitor.pages) > MAX_PDF_PAGES:
+            raise ValueError(
+                f"PDF excede o limite de {MAX_PDF_PAGES} páginas"
+            )
+        paginas = []
+        total_caracteres = 0
+        for pagina in leitor.pages:
+            trecho = pagina.extract_text() or ""
+            total_caracteres += len(trecho)
+            if total_caracteres > MAX_EXTRACTED_CHARS:
+                raise ValueError(
+                    f"PDF excede o limite de {MAX_EXTRACTED_CHARS} caracteres extraídos"
+                )
+            paginas.append(trecho)
     except Exception as exc:
         raise ValueError(f"Não foi possível ler o PDF: {exc}") from exc
     texto = "\n".join(paginas).strip()

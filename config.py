@@ -60,6 +60,13 @@ class Settings(BaseSettings):
         "sem ele, upload só é aceito de localhost",
     )
 
+    # Rate limiting. Em produção com múltiplos workers/instâncias, configure
+    # Redis compartilhado em RATELIMIT_STORAGE_URI para limites consistentes.
+    rate_limit_storage_uri: str = Field("memory://", validation_alias="RATELIMIT_STORAGE_URI", description="Storage do Flask-Limiter")
+    api_default_limit: str = Field("120 per minute")
+    chat_rate_limit: str = Field("30 per minute")
+    upload_rate_limit: str = Field("5 per hour")
+
     # Prioridades por intent (todos os intents do enum, incluindo procedural)
     intent_priorities: Dict[str, Dict[str, float]] = Field(
         default={

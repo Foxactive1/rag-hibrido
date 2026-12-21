@@ -12,6 +12,7 @@ Correções:
 - Validação de dimensão e de vetor zero.
 """
 import time
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -25,6 +26,7 @@ class VectorEngine:
 
     def __init__(self, dimension: int = 768):
         self.dimension = dimension
+        self._lock = threading.RLock()
         self.index: Optional[np.ndarray] = None  # matriz (n, dimension) normalizada
         self.metadata_store: Dict[int, Dict[str, Any]] = {}
         self._search_cache: Dict[Tuple[Tuple[float, ...], int], List[Tuple[int, float]]] = {}
@@ -41,31 +43,33 @@ class VectorEngine:
         metadatas: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[int]:
         """Adiciona vetores ao índice e devolve os ids atribuídos."""
-        matriz = self._validar_matriz(embeddings)
-        inicio = 0 if self.index is None else len(self.index)
-        normalizada = self._normalizar(matriz)
-        self.index = (
-            normalizada if self.index is None else np.vstack([self.index, normalizada])
-        )
-        ids = list(range(inicio, inicio + len(matriz)))
-        if metadatas:
-            for annoy_id, meta in zip(ids, metadatas):
-                self.metadata_store[annoy_id] = dict(meta)
-        self._search_cache.clear()
-        return ids
+        with self._lock:
+            matriz = self._validar_matriz(embeddings)
+            inicio = 0 if self.index is None else len(self.index)
+            normalizada = self._normalizar(matriz)
+            self.index = (
+                normalizada if self.index is None else np.vstack([self.index, normalizada])
+            )
+            ids = list(range(inicio, inicio + len(matriz)))
+            if metadatas:
+                for annoy_id, meta in zip(ids, metadatas):
+                    self.metadata_store[annoy_id] = dict(meta)
+            self._search_cache.clear()
+            return ids
 
     def load_index(self, index_path: Optional[str] = None) -> None:
         """Carrega índice de um .npy; sem caminho, cria o mock de demo."""
-        start = time.time()
-        if index_path:
-            matriz = np.load(index_path)
-            self.index = self._normalizar(self._validar_matriz(matriz))
-        else:
-            # Demo apenas: vetores aleatórios não representam documento algum.
-            rng = np.random.default_rng(42)
-            self.index = self._normalizar(rng.random((10_000, self.dimension)))
-        self._search_cache.clear()
-        self._load_times.append(time.time() - start)
+        with self._lock:
+            start = time.time()
+            if index_path:
+                matriz = np.load(index_path)
+                self.index = self._normalizar(self._validar_matriz(matriz))
+            else:
+                # Demo apenas: vetores aleatórios não representam documento algum.
+                rng = np.random.default_rng(42)
+                self.index = self._normalizar(rng.random((10_000, self.dimension)))
+            self._search_cache.clear()
+            self._load_times.append(time.time() - start)
 
     # ------------------------------------------------------------------
     # Busca
@@ -74,28 +78,29 @@ class VectorEngine:
         self, embedding: Sequence[float], top_k: int = 20
     ) -> List[Tuple[int, float]]:
         """Busca vetorial com cache; score é o cosseno em [-1, 1]."""
-        if self.index is None or len(self.index) == 0:
-            raise ValueError("Índice não carregado")
-        vetor = self._validar_vetor(embedding)
+        with self._lock:
+            if self.index is None or len(self.index) == 0:
+                raise ValueError("Índice não carregado")
+            vetor = self._validar_vetor(embedding)
 
-        chave = (tuple(float(x) for x in vetor), int(top_k))
-        if settings.enable_caching and chave in self._search_cache:
-            self._cache_hits += 1
-            return list(self._search_cache[chave])
-        self._cache_misses += 1
+            chave = (tuple(float(x) for x in vetor), int(top_k))
+            if settings.enable_caching and chave in self._search_cache:
+                self._cache_hits += 1
+                return list(self._search_cache[chave])
+            self._cache_misses += 1
 
-        consulta = vetor / (np.linalg.norm(vetor) or 1.0)
-        scores = self.index @ consulta  # cosseno contra o índice inteiro
-        k = max(1, min(int(top_k), len(scores)))
-        melhores = np.argpartition(-scores, k - 1)[:k]
-        melhores = melhores[np.argsort(-scores[melhores])]
-        resultados = [(int(i), float(scores[i])) for i in melhores]
+            consulta = vetor / (np.linalg.norm(vetor) or 1.0)
+            scores = self.index @ consulta
+            k = max(1, min(int(top_k), len(scores)))
+            melhores = np.argpartition(-scores, k - 1)[:k]
+            melhores = melhores[np.argsort(-scores[melhores])]
+            resultados = [(int(i), float(scores[i])) for i in melhores]
 
-        if settings.enable_caching:
-            if len(self._search_cache) >= settings.vector_cache_size:
-                self._search_cache.clear()
-            self._search_cache[chave] = list(resultados)
-        return resultados
+            if settings.enable_caching:
+                if len(self._search_cache) >= settings.vector_cache_size:
+                    self._search_cache.clear()
+                self._search_cache[chave] = list(resultados)
+            return resultados
 
     def batch_search(
         self, embeddings: Sequence[Sequence[float]], top_k: int = 20
