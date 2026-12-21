@@ -361,6 +361,7 @@ def test_indice_nao_gravavel_nao_derruba_app(tmp_path):
     app = create_app(
         db_path=str(tmp_path / "documents.db"),
         index_path="/proc/rag-sem-permissao/vector_index.npy",
+        seed_demo=True,
     )
     resposta = app.test_client().get("/health")
     assert resposta.status_code == 200
