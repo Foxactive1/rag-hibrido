@@ -15,6 +15,7 @@ Correções:
 - Índice inútil sobre ``json_extract(metadata, '$')`` removido.
 """
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -246,6 +247,12 @@ class SQLEngine:
             conn.commit()
 
     def _create_connection(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        if self.db_path != ":memory:":
+            # RAG_DB_PATH pode apontar para subpasta/disco ainda não criado
+            # (ex.: /data no Render): sem isto o SQLite morre com
+            # "unable to open database file" e o deploy entra em loop.
+            diretorio = os.path.dirname(os.path.abspath(self.db_path))
+            os.makedirs(diretorio, exist_ok=True)
         conn = sqlite3.connect(self.db_path, check_same_thread=check_same_thread)
         conn.row_factory = sqlite3.Row
         return conn

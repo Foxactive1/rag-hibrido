@@ -324,3 +324,13 @@ def test_embedder_deterministico_e_similaridade():
     assert a == embedder.embed("vendas de 2023 cresceram")
     cos = lambda x, y: sum(i * j for i, j in zip(x, y))
     assert cos(a, b) > cos(a, c)
+
+
+def test_sql_cria_diretorio_do_banco(tmp_path):
+    # Regressão Render: RAG_DB_PATH em pasta inexistente derrubava o deploy
+    # com "unable to open database file".
+    caminho = tmp_path / "data" / "sub" / "documents.db"
+    engine = SQLEngine(db_path=str(caminho))
+    engine.add_document("doc", {"ano": 2026}, annoy_id=0, document_id=1)
+    assert caminho.exists()
+    assert engine.count() == 1
