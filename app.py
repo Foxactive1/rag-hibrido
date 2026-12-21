@@ -34,6 +34,8 @@ from typing import Optional
 
 import numpy as np
 from flask import Flask, jsonify, render_template, request
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
@@ -50,6 +52,13 @@ from sql_engine import SQLEngine
 from vector_engine import VectorEngine
 
 logger = logging.getLogger(__name__)
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    default_limits=[settings.api_default_limit],
+    storage_uri=settings.rate_limit_storage_uri,
+    headers_enabled=True,
+)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_MENSAGEM = 2000
@@ -145,6 +154,7 @@ def create_app(
     seed_demo: Optional[bool] = None,
 ) -> Flask:
     app = Flask(__name__)
+    limiter.init_app(app)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
     if settings.flask_secret_key:
         app.secret_key = settings.flask_secret_key
@@ -162,7 +172,7 @@ def create_app(
     )
     semear = (
         seed_demo if seed_demo is not None
-        else os.getenv("RAG_SEED_DEMO", "1") == "1"
+        else os.getenv("RAG_SEED_DEMO", "0" if (database_url or os.getenv("DATABASE_URL")) else "1") == "1"
     )
     if semear and base.sql.count() == 0:
         for doc in DOCUMENTOS_EXEMPLO:
@@ -194,6 +204,7 @@ def create_app(
         return jsonify(status="ok", documentos=base.sql.count())
 
     @app.post("/api/chat")
+    @limiter.limit(settings.chat_rate_limit)
     def chat():
         dados = request.get_json(silent=True) or {}
         mensagem = str(dados.get("mensagem", "")).strip()
@@ -219,6 +230,7 @@ def create_app(
         )
 
     @app.post("/admin/upload")
+    @limiter.limit(settings.upload_rate_limit)
     def upload():
         if token_configurado:
             enviado = request.headers.get("X-Admin-Token", "")
@@ -265,6 +277,10 @@ def create_app(
             mensagem=f"Documento '{nome}' processado e indexado.",
             chunks_total=total,
         )
+
+    @app.errorhandler(429)
+    def limite_excedido(_erro):
+        return jsonify(erro="Limite de requisições excedido. Tente novamente mais tarde."), 429
 
     @app.errorhandler(RequestEntityTooLarge)
     def arquivo_grande(_erro):
