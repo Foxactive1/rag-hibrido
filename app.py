@@ -120,10 +120,10 @@ class BaseConhecimento:
                 self.embedder.embed_many(chunks),
                 metadatas=[{**metadados_base, "text": c} for c in chunks],
             )
-            for annoy_id, chunk in zip(ids, chunks):
+            for posicao, (annoy_id, chunk) in enumerate(zip(ids, chunks)):
                 self.sql.add_document(
                     text=chunk,
-                    metadata=dict(metadados_base),
+                    metadata={**metadados_base, "chunk_indice": posicao},
                     annoy_id=annoy_id,
                     document_id=annoy_id + 1,
                 )

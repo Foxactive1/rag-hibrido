@@ -134,6 +134,51 @@ class Ranker:
         return sorted(sql_results, key=lambda d: d.score, reverse=True)
 
     # ------------------------------------------------------------------
+    def selecionar_mmr(
+        self,
+        documentos: List[Document],
+        vetores: Optional[Dict[int, Any]] = None,
+        n: Optional[int] = None,
+        lambda_: Optional[float] = None,
+    ) -> List[Document]:
+        """Maximal Marginal Relevance: relevância sem repetir o mesmo chunk.
+
+        Sem MMR, as 6 fontes tendem a ser trechos quase idênticos do
+        mesmo PDF. A similaridade entre documentos usa os vetores do
+        índice quando disponíveis; sem vetor, cai para Jaccard de tokens.
+        """
+        limite = n or settings.ranking_top_n_sources
+        lam = settings.ranking_mmr_lambda if lambda_ is None else lambda_
+        candidatos = list(documentos)
+        selecionados: List[Document] = []
+        while candidatos and len(selecionados) < limite:
+            melhor, melhor_valor = None, None
+            for doc in candidatos:
+                redundancia = max(
+                    (self._similaridade(doc, sel, vetores) for sel in selecionados),
+                    default=0.0,
+                )
+                valor = lam * doc.score - (1.0 - lam) * redundancia
+                if melhor_valor is None or valor > melhor_valor:
+                    melhor, melhor_valor = doc, valor
+            selecionados.append(melhor)
+            candidatos.remove(melhor)
+        return selecionados
+
+    @staticmethod
+    def _similaridade(a: Document, b: Document, vetores) -> float:
+        if vetores and a.annoy_id in vetores and b.annoy_id in vetores:
+            va, vb = vetores[a.annoy_id], vetores[b.annoy_id]
+            produto = float(sum(float(x) * float(y) for x, y in zip(va, vb)))
+            norma = (sum(float(x) ** 2 for x in va) ** 0.5) * (
+                sum(float(y) ** 2 for y in vb) ** 0.5
+            )
+            return _clamp01(produto / norma) if norma else 0.0
+        tokens_a = set(a.text.lower().split())
+        tokens_b = set(b.text.lower().split())
+        uniao = tokens_a | tokens_b
+        return len(tokens_a & tokens_b) / len(uniao) if uniao else 0.0
+
     def _rank_by_vector_only(self, vector_results: List[VectorResult]) -> List[Document]:
         return [
             Document(
