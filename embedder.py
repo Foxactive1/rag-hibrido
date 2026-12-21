@@ -49,16 +49,24 @@ class HashingEmbedder:
         return [self.embed(t) for t in textos]
 
 
-def build_embedder(dimension: int = 384) -> Union[HashingEmbedder, OllamaEmbedder]:
+def build_embedder(dimension: int = 384):
     """Escolhe o embedder por ambiente.
 
     EMBEDDER=hashing (default): lexical, offline, demo/Termux.
     EMBEDDER=ollama: semântico local via Ollama (EMBED_MODEL, default
     nomic-embed-text; baixe com ``ollama pull nomic-embed-text``).
+    EMBEDDER=api (ou jina): semântico via API, padrão Jina
+    jina-embeddings-v3 com JINA_API_KEY; é o caminho de produção em
+    hospedagem sem Ollama (ver api_embedder.py).
     A dimensão é a do modelo; índice salvo em outra dimensão é
     reconstruído automaticamente na carga (app.BaseConhecimento).
     """
-    if os.environ.get("EMBEDDER", "hashing").strip().lower() == "ollama":
+    escolha = os.environ.get("EMBEDDER", "hashing").strip().lower()
+    if escolha in ("api", "jina"):
+        from api_embedder import ApiEmbedder
+
+        return ApiEmbedder()
+    if escolha == "ollama":
         embedder = OllamaEmbedder()
         _ = embedder.dimension  # falha cedo, com erro claro, se Ollama/modelo faltar
         return embedder
