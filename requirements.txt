@@ -5,3 +5,4 @@ groq>=0.9
 flask>=3.0
 pypdf>=4.0
 gunicorn>=23.0.0,<24.0.0
+psycopg[binary]>=3.2

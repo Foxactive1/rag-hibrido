@@ -18,10 +18,12 @@ Segurança:
 - Mensagem do chat com limite de tamanho; erros sempre em JSON
   ``{erro: ...}``, que é o que o frontend sabe exibir.
 
-Persistência: documentos no SQLite (``RAG_DB_PATH``, padrão
-``documents.db``) e vetores em ``RAG_INDEX_PATH`` (padrão
-``vector_index.npy``), recarregados na subida. O ``annoy_id`` liga o
-chunk nas duas fontes.
+Persistência: com ``DATABASE_URL`` definida, documentos vão para o
+Postgres/Neon (recomendado no Render, cujo disco é efêmero); sem ela,
+SQLite local (``RAG_DB_PATH``, padrão ``documents.db``). Vetores em
+``RAG_INDEX_PATH`` (padrão ``vector_index.npy``) são cache local: se o
+índice sumir ou estiver incompatível, é reconstruído dos textos na
+subida. O ``annoy_id`` liga o chunk nas duas fontes.
 """
 import hashlib
 import hmac
@@ -57,8 +59,14 @@ _LOCALHOST = {"127.0.0.1", "::1", "localhost"}
 class BaseConhecimento:
     """SQLite + índice vetorial persistidos, com ingestão de chunks."""
 
-    def __init__(self, db_path: str, index_path: str, embedder):
-        self.sql = SQLEngine(db_path=db_path)
+    def __init__(self, db_path: str, index_path: str, embedder,
+                 database_url: Optional[str] = None):
+        if database_url:
+            from pg_engine import NeonSQLEngine
+
+            self.sql = NeonSQLEngine(database_url)
+        else:
+            self.sql = SQLEngine(db_path=db_path)
         self.vector = VectorEngine(dimension=embedder.dimension)
         self.embedder = embedder
         self.index_path = index_path
@@ -120,6 +128,7 @@ class BaseConhecimento:
 def create_app(
     db_path: Optional[str] = None,
     index_path: Optional[str] = None,
+    database_url: Optional[str] = None,
     admin_token: Optional[str] = None,
     seed_demo: Optional[bool] = None,
 ) -> Flask:
@@ -133,6 +142,7 @@ def create_app(
         db_path=db_path or os.getenv("RAG_DB_PATH", "documents.db"),
         index_path=index_path or os.getenv("RAG_INDEX_PATH", "vector_index.npy"),
         embedder=embedder,
+        database_url=database_url or os.getenv("DATABASE_URL"),
     )
     token_configurado = (
         admin_token if admin_token is not None
