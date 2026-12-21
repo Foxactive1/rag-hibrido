@@ -88,6 +88,8 @@ class BaseConhecimento:
 
     def _salvar_indice(self) -> None:
         if self.vector.index is not None:
+            diretorio = os.path.dirname(os.path.abspath(self.index_path))
+            os.makedirs(diretorio, exist_ok=True)
             temporario = self.index_path + ".tmp.npy"
             np.save(temporario, self.vector.index)
             os.replace(temporario, self.index_path)
