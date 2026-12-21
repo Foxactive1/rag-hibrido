@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import pytest
@@ -154,6 +155,22 @@ def test_vector_busca_indice_inteiro_e_cache():
     assert resultados == [(2, pytest.approx(1.0))]
     engine.search([0, 0, 1], top_k=1)  # segunda vez: cache, sem quebrar com lista
     assert engine.get_performance_metrics()["cache_hits"] == 1
+
+
+def test_vector_leitura_e_escrita_concorrentes():
+    engine = VectorEngine(dimension=3)
+    engine.add_embeddings([[1, 0, 0]])
+
+    def inserir_e_buscar(_):
+        engine.add_embeddings([[0, 1, 0]])
+        return engine.search([1, 0, 0], top_k=1)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        resultados = list(pool.map(inserir_e_buscar, range(40)))
+
+    assert len(resultados) == 40
+    assert len(engine.index) == 41
+    assert all(resultado[0][0] == 0 for resultado in resultados)
 
 
 def test_vector_dimensao_e_zero():
