@@ -162,3 +162,50 @@ def test_pdf_rejeita_excesso_de_texto_extraido(monkeypatch):
     monkeypatch.setattr(ingestao, "MAX_EXTRACTED_CHARS", 3)
     with pytest.raises(ValueError, match="caracteres extraídos"):
         extrair_texto_pdf(pdf_minimo("conteudo maior que o limite"))
+
+
+
+def test_startup_usa_hashing_quando_api_de_embeddings_falha(tmp_path, monkeypatch):
+    """429 da API não pode derrubar o Flask nem apagar documentos persistidos."""
+    import app as modulo_app
+    from api_embedder import EmbedderUnavailable
+    from embedder import HashingEmbedder
+    from sql_engine import SQLEngine
+
+    db_path = str(tmp_path / "docs.db")
+    index_path = str(tmp_path / "index.npy")
+    sql = SQLEngine(db_path=db_path)
+    sql.add_document(
+        text="A política de devolução permite troca em trinta dias.",
+        metadata={"categoria": "politica"},
+        annoy_id=0,
+        document_id=1,
+    )
+
+    class ApiIndisponivel:
+        dimension = 1024
+
+        def embed_many(self, textos):
+            raise EmbedderUnavailable(
+                "API de embeddings inacessível (HTTP Error 429: Too Many Requests)"
+            )
+
+        def embed(self, texto):
+            raise EmbedderUnavailable("HTTP 429: Too Many Requests")
+
+    monkeypatch.setenv("EMBEDDER", "api")
+    monkeypatch.setenv("EMBEDDER_FALLBACK", "hashing")
+    monkeypatch.setattr(modulo_app, "build_embedder", lambda dimension: ApiIndisponivel())
+
+    app = create_app(
+        db_path=db_path,
+        index_path=index_path,
+        seed_demo=False,
+    )
+    base = app.extensions["rag_base"]
+
+    assert isinstance(base.embedder, HashingEmbedder)
+    assert base.sql.count() == 1
+    assert base.vector.index is not None
+    assert base.vector.index.shape == (1, base.embedder.dimension)
+    assert app.test_client().get("/health").get_json()["documentos"] == 1

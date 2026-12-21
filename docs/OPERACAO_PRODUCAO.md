@@ -6,6 +6,7 @@
 - Configure `ADMIN_TOKEN` com segredo aleatório forte; nunca use o valor de exemplo.
 - Configure `GROQ_API_KEY` e `JINA_API_KEY` apenas se habilitar os respectivos provedores.
 - Configure `EMBEDDER=api` para embeddings semânticos em hospedagem sem Ollama.
+- Por padrão, `EMBEDDER_FALLBACK=hashing` permite que o Flask inicie com busca lexical caso a API de embeddings esteja temporariamente indisponível durante a reconstrução do índice. Para exigir estritamente o provedor configurado, use `EMBEDDER_FALLBACK=none`.
 - Configure `RAG_SEED_DEMO=0` em produção para não inserir documentos demonstrativos.
 - Configure `RATELIMIT_STORAGE_URI` com Redis compartilhado em produção com mais de um worker ou instância.
 - Mantenha segredos exclusivamente nas variáveis do provedor de hospedagem.
