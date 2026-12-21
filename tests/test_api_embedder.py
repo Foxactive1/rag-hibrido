@@ -106,3 +106,12 @@ def test_integracao_jina_real():
         (sum(x * x for x in a) ** 0.5) * (sum(y * y for y in b) ** 0.5)
     )
     assert cos(pergunta, relevante) > cos(pergunta, irrelevante)
+
+
+def test_chave_com_quebra_de_linha_e_aparada(chamadas):
+    # Regressão Render: chave colada no painel com \n no fim derrubava o
+    # deploy com "Invalid header value" no Authorization.
+    emb = ApiEmbedder(api_key="  jina_fake\n")
+    emb.embed("oi")
+    _, headers, _ = chamadas[0]
+    assert headers["Authorization"] == "Bearer jina_fake"

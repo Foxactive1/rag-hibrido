@@ -56,21 +56,24 @@ class ApiEmbedder:
         dimensions: Optional[int] = None,
         timeout: int = 60,
     ):
+        # strip(): chave colada no painel com quebra de linha no fim
+        # quebra o header Authorization com ValueError críptico.
         self.api_key = (
             api_key
             or os.environ.get("EMBED_API_KEY")
             or os.environ.get("JINA_API_KEY")
-        )
+            or ""
+        ).strip()
         if not self.api_key:
             raise EmbedderUnavailable(
                 "EMBEDDER=api exige JINA_API_KEY (ou EMBED_API_KEY) no ambiente. "
                 "Crie a chave em https://jina.ai/embeddings ou volte ao "
                 "embedder lexical removendo EMBEDDER."
             )
-        self.model = model or os.environ.get("EMBED_MODEL", "jina-embeddings-v3")
-        self.api_url = api_url or os.environ.get(
+        self.model = (model or os.environ.get("EMBED_MODEL", "jina-embeddings-v3")).strip()
+        self.api_url = (api_url or os.environ.get(
             "EMBED_API_URL", "https://api.jina.ai/v1/embeddings"
-        )
+        )).strip()
         env_dim = os.environ.get("EMBED_DIMENSIONS")
         self.dimensions = dimensions or (int(env_dim) if env_dim else None)
         self.timeout = timeout
