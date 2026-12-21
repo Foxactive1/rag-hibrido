@@ -87,6 +87,7 @@ class QueryEngine:
                 vector_results, sql_results = self._execute_sync(embedding, plan)
 
             ranked = self.ranker.rank(vector_results, sql_results, plan)
+            ranked = self._selecionar_fontes(ranked)
             result = self.answer_builder.build(
                 ranked_docs=ranked,
                 question=question,
@@ -106,6 +107,59 @@ class QueryEngine:
         )
 
     # ------------------------------------------------------------------
+    def _selecionar_fontes(self, ranked: list) -> list:
+        """MMR sobre os candidatos + expansão com chunks vizinhos.
+
+        Vizinho é annoy_id ±1 do mesmo arquivo (arquivo_hash): o trecho
+        anterior/seguinte entra no texto da fonte, sem virar fonte nova,
+        para a síntese não parar no meio do raciocínio do chunk.
+        """
+        if not ranked:
+            return ranked
+        vetores = None
+        indice = getattr(self.vector_engine, "index", None)
+        if indice is not None:
+            vetores = {
+                doc.annoy_id: indice[doc.annoy_id]
+                for doc in ranked
+                if 0 <= doc.annoy_id < len(indice)
+            }
+        selecionados = self.ranker.selecionar_mmr(ranked, vetores=vetores)
+        if not settings.ranking_expand_neighbors:
+            return selecionados
+        ids_vizinhos = sorted({
+            vizinho
+            for doc in selecionados
+            for vizinho in (doc.annoy_id - 1, doc.annoy_id + 1)
+            if vizinho >= 0
+        })
+        try:
+            vizinhos = {
+                doc.annoy_id: doc
+                for doc in self.sql_engine.fetch_documents(
+                    annoy_ids=ids_vizinhos, limit=len(ids_vizinhos) or 1
+                )
+            }
+        except Exception:
+            logger.exception("Falha ao buscar chunks vizinhos; seguindo sem")
+            return selecionados
+        for doc in selecionados:
+            partes = []
+            for vizinho_id in (doc.annoy_id - 1, doc.annoy_id, doc.annoy_id + 1):
+                if vizinho_id == doc.annoy_id:
+                    partes.append(doc.text)
+                    continue
+                vizinho = vizinhos.get(vizinho_id)
+                if vizinho is None:
+                    continue
+                hash_doc = doc.metadata.get("arquivo_hash")
+                if hash_doc and vizinho.metadata.get("arquivo_hash") != hash_doc:
+                    continue
+                partes.append(vizinho.text)
+            if len(partes) > 1:
+                doc.text = "\n".join(partes)[:2400]
+        return selecionados
+
     def _parse_with_cache(self, question: str) -> ParsedQuery:
         if settings.enable_caching and question in self._parse_cache:
             self._cache_hits += 1

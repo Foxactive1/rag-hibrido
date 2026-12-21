@@ -27,7 +27,13 @@ class Settings(BaseSettings):
     sql_strict_mode: bool = Field(True, description="Modo estrito para queries factuais")
 
     # Ranking
-    ranking_top_n_sources: int = Field(3, description="Número de fontes retornadas")
+    ranking_top_n_sources: int = Field(6, description="Número de fontes retornadas")
+    ranking_mmr_lambda: float = Field(
+        0.7, description="MMR: peso da relevância vs diversidade (0..1)"
+    )
+    ranking_expand_neighbors: bool = Field(
+        True, description="Juntar chunks vizinhos do mesmo arquivo à fonte"
+    )
     ranking_fusion_method: str = Field("weighted_sum", description="Método de fusão de scores")
 
     # Performance
