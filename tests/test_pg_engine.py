@@ -78,7 +78,7 @@ def test_add_document_parametrizado(engine):
     assert novo_id == 7
     query, params = engine._conn_fake.executados[-1]
     assert "%s::jsonb" in query
-    assert params == (1, 0, "oi", '{"ano": 2026}')
+    assert params == (1, 0, "oi", '{"ano": 2026}', None, None)
 
 
 def test_fetch_filtro_estrito_usa_texto_jsonb(engine):

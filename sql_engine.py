@@ -65,16 +65,20 @@ class SQLEngine:
         metadata: Optional[Dict[str, Any]] = None,
         annoy_id: Optional[int] = None,
         document_id: Optional[int] = None,
+        embedding: Optional[Sequence[float]] = None,
+        embedding_model: Optional[str] = None,
     ) -> int:
         with self.get_connection() as conn:
             cursor = conn.execute(
-                "INSERT INTO documents (document_id, annoy_id, text, metadata) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                "embedding, embedding_model) VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     document_id,
                     annoy_id if annoy_id is not None else document_id,
                     text,
                     json.dumps(metadata or {}, ensure_ascii=False),
+                    json.dumps(list(embedding)) if embedding is not None else None,
+                    embedding_model,
                 ),
             )
             conn.commit()
@@ -133,6 +137,35 @@ class SQLEngine:
                 (int(limit),),
             ).fetchall()
         return [self._row_to_document(row, Strategy.SQL_ONLY) for row in rows]
+
+    def fetch_embeddings(self, embedding_model: str) -> Dict[int, List[float]]:
+        """Vetores persistidos do modelo dado, por annoy_id."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT annoy_id, embedding FROM documents "
+                "WHERE embedding_model = ? AND embedding IS NOT NULL",
+                (embedding_model,),
+            ).fetchall()
+        return {
+            int(row[0]): [float(v) for v in json.loads(row[1])] for row in rows
+        }
+
+    def save_embeddings(
+        self, vetores: Dict[int, Sequence[float]], embedding_model: str
+    ) -> None:
+        """Grava/atualiza vetores em lote, sem tocar nos textos."""
+        if not vetores:
+            return
+        with self.get_connection() as conn:
+            conn.executemany(
+                "UPDATE documents SET embedding = ?, embedding_model = ? "
+                "WHERE annoy_id = ?",
+                [
+                    (json.dumps(list(vetor)), embedding_model, int(annoy_id))
+                    for annoy_id, vetor in vetores.items()
+                ],
+            )
+            conn.commit()
 
     def count(self) -> int:
         with self.get_connection() as conn:
@@ -241,6 +274,15 @@ class SQLEngine:
                 )
                 """
             )
+            colunas = {
+                linha[1] for linha in conn.execute("PRAGMA table_info(documents)")
+            }
+            if "embedding" not in colunas:
+                conn.execute("ALTER TABLE documents ADD COLUMN embedding TEXT")
+            if "embedding_model" not in colunas:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN embedding_model TEXT"
+                )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_annoy_id ON documents(annoy_id)"
             )

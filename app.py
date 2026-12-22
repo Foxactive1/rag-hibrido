@@ -66,8 +66,18 @@ MAX_MENSAGEM = 2000
 _LOCALHOST = {"127.0.0.1", "::1", "localhost"}
 
 
+def identidade_embedder(embedder) -> str:
+    """Nome estável do modelo, para casar vetor persistido com embedder.
+
+    Trocar de provedor/modelo/dimensão muda a identidade e força
+    re-embedding uma única vez; depois disso a subida lê do banco.
+    """
+    modelo = getattr(embedder, "model", None) or type(embedder).__name__
+    return f"{type(embedder).__name__}:{modelo}:{embedder.dimension}"
+
+
 class BaseConhecimento:
-    """SQLite + índice vetorial persistidos, com ingestão de chunks."""
+    """Documentos + embeddings persistidos no banco, índice em memória."""
 
     def __init__(self, db_path: str, index_path: str, embedder,
                  database_url: Optional[str] = None):
@@ -85,24 +95,50 @@ class BaseConhecimento:
 
     def _carregar(self) -> None:
         documentos = self.sql.fetch_all()
-        if documentos and os.path.exists(self.index_path):
-            matriz = np.load(self.index_path)
-            if matriz.ndim == 2 and len(matriz) == len(documentos) and \
-                    matriz.shape[1] == self.embedder.dimension:
-                self.vector.index = self.vector._normalizar(matriz.astype(float))
-                self.vector.metadata_store = {
-                    doc.annoy_id: {**doc.metadata, "text": doc.text}
-                    for doc in documentos
-                }
-                return
-            logger.warning("Índice salvo incompatível com o banco; re-embeddando")
-        if documentos:
-            # Banco sem índice (ou índice inválido): reconstrói dos textos.
-            self.vector.add_embeddings(
-                self.embedder.embed_many([d.text for d in documentos]),
-                metadatas=[{**d.metadata, "text": d.text} for d in documentos],
+        if not documentos:
+            return
+        identidade = identidade_embedder(self.embedder)
+        persistidos = {}
+        try:
+            persistidos = self.sql.fetch_embeddings(identidade)
+        except Exception:
+            logger.exception("Falha ao ler embeddings persistidos")
+        persistidos = {
+            annoy_id: vetor
+            for annoy_id, vetor in persistidos.items()
+            if len(vetor) == self.embedder.dimension
+        }
+        faltantes = [d for d in documentos if d.annoy_id not in persistidos]
+        if faltantes:
+            # Só embedda o que falta: base nova, troca de modelo ou
+            # documentos ingeridos durante fallback de outro embedder.
+            # Com tudo persistido, a subida não chama a API (era esse
+            # re-embedding integral a cada restart que estourava a cota
+            # da Jina com 429 e derrubava a qualidade para o lexical).
+            logger.info(
+                "Embeddando %d de %d documentos (%s); resto veio do banco",
+                len(faltantes), len(documentos), identidade,
             )
-            self._salvar_indice()
+            novos = self.embedder.embed_many([d.text for d in faltantes])
+            for doc, vetor in zip(faltantes, novos):
+                persistidos[doc.annoy_id] = [float(v) for v in vetor]
+            try:
+                self.sql.save_embeddings(
+                    {d.annoy_id: persistidos[d.annoy_id] for d in faltantes},
+                    identidade,
+                )
+            except Exception:
+                logger.exception("Falha ao persistir embeddings novos")
+        ordenados = sorted(documentos, key=lambda d: d.annoy_id)
+        matriz = np.array(
+            [persistidos[d.annoy_id] for d in ordenados], dtype=float
+        )
+        self.vector.index = self.vector._normalizar(matriz)
+        self.vector.metadata_store = {
+            doc.annoy_id: {**doc.metadata, "text": doc.text}
+            for doc in ordenados
+        }
+        self._salvar_indice()
 
     def _salvar_indice(self) -> None:
         # O índice é cache reconstruível dos textos do banco: se o caminho
@@ -126,16 +162,22 @@ class BaseConhecimento:
 
     def ingerir_chunks(self, chunks, metadados_base) -> int:
         with self._lock:
+            vetores = self.embedder.embed_many(chunks)
             ids = self.vector.add_embeddings(
-                self.embedder.embed_many(chunks),
+                vetores,
                 metadatas=[{**metadados_base, "text": c} for c in chunks],
             )
-            for posicao, (annoy_id, chunk) in enumerate(zip(ids, chunks)):
+            identidade = identidade_embedder(self.embedder)
+            for posicao, (annoy_id, chunk, vetor) in enumerate(
+                zip(ids, chunks, vetores)
+            ):
                 self.sql.add_document(
                     text=chunk,
                     metadata={**metadados_base, "chunk_indice": posicao},
                     annoy_id=annoy_id,
                     document_id=annoy_id + 1,
+                    embedding=vetor,
+                    embedding_model=identidade,
                 )
             self._salvar_indice()
             return len(chunks)
