@@ -119,16 +119,20 @@ class BaseConhecimento:
                 "Embeddando %d de %d documentos (%s); resto veio do banco",
                 len(faltantes), len(documentos), identidade,
             )
-            novos = self.embedder.embed_many([d.text for d in faltantes])
-            for doc, vetor in zip(faltantes, novos):
-                persistidos[doc.annoy_id] = [float(v) for v in vetor]
-            try:
-                self.sql.save_embeddings(
-                    {d.annoy_id: persistidos[d.annoy_id] for d in faltantes},
-                    identidade,
-                )
-            except Exception:
-                logger.exception("Falha ao persistir embeddings novos")
+            # Em grupos, persistindo cada grupo: se a API cair no meio
+            # (429 de cota), o progresso fica gravado e o próximo boot
+            # continua de onde parou, em vez de recomeçar do zero.
+            for inicio in range(0, len(faltantes), 64):
+                grupo = faltantes[inicio:inicio + 64]
+                novos = self.embedder.embed_many([d.text for d in grupo])
+                lote = {}
+                for doc, vetor in zip(grupo, novos):
+                    persistidos[doc.annoy_id] = [float(v) for v in vetor]
+                    lote[doc.annoy_id] = persistidos[doc.annoy_id]
+                try:
+                    self.sql.save_embeddings(lote, identidade)
+                except Exception:
+                    logger.exception("Falha ao persistir embeddings novos")
         ordenados = sorted(documentos, key=lambda d: d.annoy_id)
         matriz = np.array(
             [persistidos[d.annoy_id] for d in ordenados], dtype=float
