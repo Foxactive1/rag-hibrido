@@ -34,7 +34,7 @@ _DIMENSOES_CONHECIDAS = {
     "text-embedding-3-small": 1536,
     "text-embedding-3-large": 3072,
 }
-_LOTE = 128
+_LOTE = 32  # lote menor: menos tokens por chamada, menos 429
 
 
 class EmbedderUnavailable(RuntimeError):
@@ -91,7 +91,8 @@ class ApiEmbedder:
     def _post(self, payload: dict) -> dict:
         corpo = json.dumps(payload).encode("utf-8")
         ultimo_erro: Optional[Exception] = None
-        for tentativa in range(3):
+        espera = 5.0
+        for tentativa in range(6):
             req = urllib.request.Request(self.api_url, data=corpo, method="POST")
             req.add_header("Content-Type", "application/json")
             req.add_header("Authorization", f"Bearer {self.api_key}")
@@ -110,10 +111,18 @@ class ApiEmbedder:
                         f"API de embeddings retornou HTTP {exc.code}: {detalhe}"
                     ) from exc
                 ultimo_erro = exc
+                # Respeita o Retry-After do provedor quando ele manda.
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after:
+                    try:
+                        espera = max(espera, min(float(retry_after), 120.0))
+                    except ValueError:
+                        pass
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 ultimo_erro = exc
-            if tentativa < 2:
-                time.sleep(2 ** tentativa)
+            if tentativa < 5:
+                time.sleep(espera)
+                espera = min(espera * 2, 60.0)
         raise EmbedderUnavailable(
             f"API de embeddings inacessível em {self.api_url} ({ultimo_erro})."
         )

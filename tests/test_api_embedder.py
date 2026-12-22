@@ -64,12 +64,12 @@ def test_query_e_passage_usam_tasks_da_jina(chamadas):
     assert payload["model"] == "jina-embeddings-v3"
 
 
-def test_lotes_de_128(chamadas):
+def test_lotes_de_32(chamadas):
     emb = ApiEmbedder(api_key="jina_fake")
     vetores = emb.embed_many([f"texto {i}" for i in range(300)])
     assert len(vetores) == 300
     tamanhos = [len(payload["input"]) for _, _, payload in chamadas]
-    assert tamanhos == [128, 128, 44]
+    assert tamanhos == [32] * 9 + [12]
 
 
 def test_chave_recusada_erro_claro(monkeypatch):
