@@ -2,10 +2,11 @@
 
 Por que existe: no Render o disco é efêmero, então o SQLite local perde
 os documentos ingeridos a cada restart/redeploy. Com ``DATABASE_URL``
-apontando para o Neon, os documentos persistem fora do container. O
-índice vetorial (.npy) continua sendo cache local: na subida, se ele não
-existir ou estiver incompatível, o app re-embedda a partir dos textos
-guardados aqui (ver ``BaseConhecimento._carregar`` em app.py).
+apontando para o Neon, os documentos persistem fora do container. Os
+embeddings também persistem aqui (colunas ``embedding`` JSONB +
+``embedding_model``): na subida o app lê os vetores do banco e só chama
+a API de embeddings para documentos novos ou troca de modelo, sem
+re-embeddar a base inteira a cada restart frio.
 
 Segurança igual à do motor SQLite: chave de filtro (que vem da LLM, logo
 não confiável) só passa na allowlist ``[A-Za-z0-9_]`` e o valor vai
@@ -52,17 +53,23 @@ class NeonSQLEngine:
         metadata: Optional[Dict[str, Any]] = None,
         annoy_id: Optional[int] = None,
         document_id: Optional[int] = None,
+        embedding: Optional[Sequence[float]] = None,
+        embedding_model: Optional[str] = None,
     ) -> int:
         with self._lock, self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO documents (document_id, annoy_id, text, metadata) "
-                    "VALUES (%s, %s, %s, %s::jsonb) RETURNING document_id",
+                    "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                    "embedding, embedding_model) "
+                    "VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s) "
+                    "RETURNING document_id",
                     (
                         document_id,
                         annoy_id if annoy_id is not None else document_id,
                         text,
                         json.dumps(metadata or {}, ensure_ascii=False),
+                        json.dumps(list(embedding)) if embedding is not None else None,
+                        embedding_model,
                     ),
                 )
                 novo_id = int(cur.fetchone()[0])
@@ -124,6 +131,41 @@ class NeonSQLEngine:
                 )
                 rows = cur.fetchall()
         return [self._row_to_document(row, Strategy.SQL_ONLY) for row in rows]
+
+    def fetch_embeddings(self, embedding_model: str) -> Dict[int, List[float]]:
+        """Vetores persistidos do modelo dado, por annoy_id."""
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT annoy_id, embedding FROM documents "
+                    "WHERE embedding_model = %s AND embedding IS NOT NULL",
+                    (embedding_model,),
+                )
+                rows = cur.fetchall()
+        resultado = {}
+        for annoy_id, embedding in rows:
+            if isinstance(embedding, str):
+                embedding = json.loads(embedding)
+            resultado[int(annoy_id)] = [float(v) for v in embedding]
+        return resultado
+
+    def save_embeddings(
+        self, vetores: Dict[int, Sequence[float]], embedding_model: str
+    ) -> None:
+        """Grava/atualiza vetores em lote, sem tocar nos textos."""
+        if not vetores:
+            return
+        with self._lock, self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "UPDATE documents SET embedding = %s::jsonb, "
+                    "embedding_model = %s WHERE annoy_id = %s",
+                    [
+                        (json.dumps(list(vetor)), embedding_model, int(annoy_id))
+                        for annoy_id, vetor in vetores.items()
+                    ],
+                )
+            conn.commit()
 
     def count(self) -> int:
         with self._connect() as conn:
@@ -234,6 +276,14 @@ class NeonSQLEngine:
                         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                     )
                     """
+                )
+                cur.execute(
+                    "ALTER TABLE documents ADD COLUMN IF NOT EXISTS "
+                    "embedding JSONB"
+                )
+                cur.execute(
+                    "ALTER TABLE documents ADD COLUMN IF NOT EXISTS "
+                    "embedding_model TEXT"
                 )
                 cur.execute(
                     "CREATE INDEX IF NOT EXISTS idx_documents_annoy_id "
