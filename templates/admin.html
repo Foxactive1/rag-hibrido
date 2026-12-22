@@ -1,110 +1,162 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Painel Admin - Base de Conhecimento Híbrida</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin — RAG Híbrido</title>
+<style>
+  :root{--bg:#0b1220;--panel:#111a2e;--line:#22345c;--text:#e8eefc;--muted:#93a5c9;
+        --accent:#22d3ee;--accent2:#0ea5e9;--ok:#34d399;--erro:#f87171}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;color:var(--text);
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:radial-gradient(1000px 500px at 80% -10%,#123a5c 0,var(--bg) 55%);
+       display:grid;place-items:start center;padding:28px 16px}
+  .card{width:100%;max-width:640px;background:var(--panel);border:1px solid var(--line);
+        border-radius:20px;padding:26px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .topo{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+  .logo{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;
+        background:linear-gradient(135deg,var(--accent),var(--accent2));color:#04222e}
+  h1{font-size:1.15rem;margin:0}
+  .sub{color:var(--muted);font-size:.88rem;margin:4px 0 18px;line-height:1.5}
+  .topo a{margin-left:auto;color:var(--accent);text-decoration:none;border:1px solid var(--line);
+          padding:7px 13px;border-radius:999px;font-size:.85rem}
+  .stats{display:flex;gap:10px;margin-bottom:18px}
+  .stat{flex:1;border:1px solid var(--line);border-radius:14px;padding:12px;text-align:center}
+  .stat b{display:block;font-size:1.25rem;color:var(--accent)}
+  .stat span{color:var(--muted);font-size:.75rem}
+  .drop{border:2px dashed var(--line);border-radius:16px;padding:30px 18px;text-align:center;
+        cursor:pointer;transition:border-color .15s,background .15s}
+  .drop:hover,.drop.sobre{border-color:var(--accent);background:rgba(34,211,238,.06)}
+  .drop .icone{font-size:2rem}
+  .drop p{margin:8px 0 2px}
+  .drop small{color:var(--muted)}
+  .arquivo{margin-top:10px;color:var(--accent);font-size:.9rem;word-break:break-all}
+  label{display:block;margin:16px 0 6px;font-size:.85rem;color:var(--muted)}
+  input[type=text],input[type=password]{width:100%;background:#0b1220;border:1px solid var(--line);
+    color:var(--text);border-radius:12px;padding:12px 14px;font:inherit;outline:none}
+  input:focus{border-color:var(--accent)}
+  .linha{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:520px){.linha{grid-template-columns:1fr}}
+  button{width:100%;margin-top:22px;border:none;border-radius:14px;padding:15px;cursor:pointer;
+         font:inherit;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent2));
+         color:#04222e}
+  button:disabled{opacity:.5;cursor:wait}
+  .barra{height:8px;background:#0b1220;border:1px solid var(--line);border-radius:999px;
+         margin-top:16px;overflow:hidden;display:none}
+  .barra i{display:block;height:100%;width:35%;border-radius:999px;
+           background:linear-gradient(90deg,var(--accent),var(--accent2));
+           animation:anda 1.1s ease-in-out infinite alternate}
+  @keyframes anda{from{transform:translateX(-40%)}to{transform:translateX(240%)}}
+  .retorno{margin-top:16px;border-radius:14px;padding:14px 16px;font-size:.92rem;display:none;line-height:1.5}
+  .retorno.ok{display:block;background:rgba(52,211,153,.12);border:1px solid var(--ok)}
+  .retorno.erro{display:block;background:rgba(248,113,113,.12);border:1px solid var(--erro)}
+</style>
 </head>
-<body class="bg-light">
+<body>
+<div class="card">
+  <div class="topo">
+    <div class="logo">R</div>
+    <h1>Base de conhecimento</h1>
+    <a href="/">← Chat</a>
+  </div>
+  <p class="sub">Envie um PDF e o sistema fatia o texto, gera os embeddings e indexa no banco
+     (Neon) para consulta imediata no chat. Limite de 10 MB por arquivo.</p>
 
-<div class="container mt-5 mb-5">
-    <div class="row justify-content-center">
-        <div class="col-md-8">
-            <div class="card shadow border-0">
-                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
-                    <h5 class="mb-0">Alimentar IA & Base SQL (Upload de PDF)</h5>
-                    <a href="/" class="btn btn-outline-light btn-sm">Ir para o Chat</a>
-                </div>
-                <div class="card-body">
-                    <p class="text-muted">Faça o upload de PDFs informativos. O sistema vai fatiar o texto, gerar os embeddings vetoriais locais e indexar o conteúdo no SQLite para consultas estruturadas.</p>
-                    
-                    <form id="uploadForm">
-                        <div class="mb-3">
-                            <label for="arquivoPdf" class="form-label">Selecione o arquivo PDF</label>
-                            <input class="form-control" type="file" id="arquivoPdf" accept=".pdf" required>
-                        </div>
-                        
-                        <div class="row">
-                            <div class="col-md-6 mb-3">
-                                <label for="categoria" class="form-label">Categoria (Filtro SQL)</label>
-                                <input type="text" class="form-control" id="categoria" placeholder="Ex: suporte, vendas, financeiro">
-                            </div>
-                            <div class="col-md-6 mb-3">
-                                <label for="autor" class="form-label">Autor / Origem</label>
-                                <input type="text" class="form-control" id="autor" placeholder="Ex: Equipe de Produtos">
-                            </div>
-                        </div>
+  <div class="stats">
+    <div class="stat"><b id="totalTrechos">…</b><span>trechos na base</span></div>
+    <div class="stat"><b id="statusServico">…</b><span>serviço</span></div>
+  </div>
 
-                        <div class="mb-3">
-                            <label for="adminToken" class="form-label">Token de admin</label>
-                            <input type="password" class="form-control" id="adminToken" placeholder="Necessário se o servidor tiver ADMIN_TOKEN" autocomplete="current-password">
-                        </div>
-
-                        <button type="submit" class="btn btn-success w-100 py-2" id="btnUpload">
-                            Processar e Indexar Documento
-                        </button>
-                    </form>
-                    
-                    <div id="mensagemRetorno" class="mt-3"></div>
-                </div>
-            </div>
-        </div>
+  <form id="uploadForm">
+    <div class="drop" id="drop">
+      <div class="icone">📄</div>
+      <p><strong>Arraste o PDF aqui</strong> ou clique para selecionar</p>
+      <small>Somente .pdf · até 10 MB</small>
+      <div class="arquivo" id="nomeArquivo"></div>
     </div>
+    <input type="file" id="arquivoPdf" accept=".pdf" hidden>
+
+    <div class="linha">
+      <div>
+        <label for="categoria">Categoria (filtro SQL)</label>
+        <input type="text" id="categoria" placeholder="Ex: suporte, vendas, financeiro">
+      </div>
+      <div>
+        <label for="autor">Autor / origem</label>
+        <input type="text" id="autor" placeholder="Ex: Equipe de Produtos">
+      </div>
+    </div>
+
+    <label for="adminToken">Token de admin</label>
+    <input type="password" id="adminToken" autocomplete="current-password"
+           placeholder="Necessário se o servidor tiver ADMIN_TOKEN">
+
+    <button type="submit" id="btnUpload">Processar e indexar documento</button>
+    <div class="barra" id="barra"><i></i></div>
+    <div class="retorno" id="mensagemRetorno"></div>
+  </form>
 </div>
 
 <script>
-    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        
-        const fileInput = document.getElementById('arquivoPdf');
-        const categoriaInput = document.getElementById('categoria').value;
-        const autorInput = document.getElementById('autor').value;
-        const btnUpload = document.getElementById('btnUpload');
-        const mensagemRetorno = document.getElementById('mensagemRetorno');
-        
-        if (fileInput.files.length === 0) return;
-        
-        const formData = new FormData();
-        formData.append('arquivo_pdf', fileInput.files[0]);
-        formData.append('categoria', categoriaInput);
-        formData.append('autor', autorInput);
-        
-        btnUpload.disabled = true;
-        btnUpload.innerText = "Lendo PDF, gerando vetores e salvando no SQL...";
-        mensagemRetorno.replaceChildren();
-        
-        try {
-            const token = document.getElementById('adminToken').value.trim();
-            const response = await fetch('/admin/upload', {
-                method: 'POST',
-                headers: token ? { 'X-Admin-Token': token } : {},
-                body: formData
-            });
-            
-            const result = await response.json().catch(() => ({}));
-            const alerta = document.createElement('div');
-            if (response.ok) {
-                alerta.className = 'alert alert-success';
-                alerta.textContent = `${result.mensagem} (Chunks criados: ${result.chunks_total})`;
-                document.getElementById('uploadForm').reset();
-            } else {
-                alerta.className = 'alert alert-danger';
-                alerta.textContent = result.erro || 'Erro desconhecido no servidor.';
-            }
-            mensagemRetorno.replaceChildren(alerta);
-        } catch (error) {
-            const alerta = document.createElement('div');
-            alerta.className = 'alert alert-danger';
-            alerta.textContent = 'Erro de comunicação com o servidor.';
-            mensagemRetorno.replaceChildren(alerta);
-        } finally {
-            btnUpload.disabled = false;
-            btnUpload.innerText = "Processar e Indexar Documento";
-        }
-    });
-</script>
+const drop=document.getElementById('drop'),fileInput=document.getElementById('arquivoPdf'),
+nome=document.getElementById('nomeArquivo'),btn=document.getElementById('btnUpload'),
+barra=document.getElementById('barra'),retorno=document.getElementById('mensagemRetorno');
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+function atualizarStats(){
+  fetch('/health').then(r=>r.json()).then(d=>{
+    document.getElementById('totalTrechos').textContent=d.documentos.toLocaleString('pt-BR');
+    document.getElementById('statusServico').textContent='online';
+  }).catch(()=>{document.getElementById('statusServico').textContent='offline';});
+}
+atualizarStats();
+
+function mostrarArquivo(){
+  const f=fileInput.files[0];
+  nome.textContent=f?f.name+' · '+(f.size/1024/1024).toFixed(2)+' MB':'';
+}
+drop.onclick=()=>fileInput.click();
+fileInput.onchange=mostrarArquivo;
+['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{
+  e.preventDefault();drop.classList.add('sobre');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{
+  e.preventDefault();drop.classList.remove('sobre');}));
+drop.addEventListener('drop',e=>{
+  if(e.dataTransfer.files.length){fileInput.files=e.dataTransfer.files;mostrarArquivo();}
+});
+
+document.getElementById('uploadForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(!fileInput.files.length){
+    retorno.className='retorno erro';retorno.textContent='Selecione um PDF primeiro.';return;
+  }
+  const formData=new FormData();
+  formData.append('arquivo_pdf',fileInput.files[0]);
+  formData.append('categoria',document.getElementById('categoria').value);
+  formData.append('autor',document.getElementById('autor').value);
+  btn.disabled=true;btn.textContent='Lendo PDF, gerando embeddings e indexando…';
+  barra.style.display='block';retorno.className='retorno';
+  try{
+    const token=document.getElementById('adminToken').value.trim();
+    const r=await fetch('/admin/upload',{method:'POST',
+      headers:token?{'X-Admin-Token':token}:{},body:formData});
+    const result=await r.json().catch(()=>({}));
+    if(r.ok){
+      retorno.className='retorno ok';
+      retorno.textContent=result.mensagem+' (trechos criados: '+result.chunks_total+')';
+      e.target.reset();nome.textContent='';atualizarStats();
+    }else{
+      retorno.className='retorno erro';
+      retorno.textContent=result.erro||'Erro desconhecido no servidor.';
+    }
+  }catch(err){
+    retorno.className='retorno erro';
+    retorno.textContent='Erro de comunicação com o servidor.';
+  }finally{
+    btn.disabled=false;btn.textContent='Processar e indexar documento';
+    barra.style.display='none';
+  }
+});
+</script>
 </body>
 </html>
