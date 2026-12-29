@@ -9,6 +9,7 @@ Ative apenas no ambiente de staging após configurar `AAG_API_KEY`.
 - `AAG_API_KEY`: chave privada AgentAPIGate (somente variável de ambiente).
 - `WEB_SEARCH_LIMIT=5`: resultados por consulta (1 a 10).
 - `WEB_SEARCH_MAX_INDEX=5`: máximo de resultados indexados por pergunta.
+- `WEB_SEARCH_CACHE_TTL=300`: cache em memória por consulta, em segundos (0 desativa).
 
 Com a flag desligada, sem chave ou em caso de falha do provedor, o fluxo
 original do RAG continua normalmente. A falha externa não interrompe o chat.
