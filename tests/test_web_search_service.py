@@ -65,3 +65,16 @@ def test_provider_failure_is_controlled():
     client = AgentAPIGateClient("test-key", session=session, enabled=True)
     with pytest.raises(AgentAPIGateError):
         client.search("query")
+
+def test_search_uses_ttl_cache_for_repeated_query(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_CACHE_TTL", "300")
+    session = FakeSession(FakeResponse({"data": [{
+        "title": "MCP", "url": "https://example.com/mcp",
+        "snippet": "Protocol"
+    }]}))
+    client = AgentAPIGateClient("test-key", session=session, enabled=True)
+    first = client.search("MCP")
+    second = client.search("MCP")
+    assert first == second
+    assert len(session.calls) == 1
+
