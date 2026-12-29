@@ -93,10 +93,16 @@ class BaseConhecimento:
         self.embedder = embedder
         self.index_path = index_path
         self._lock = threading.Lock()
+        self._hashes_indexados = set()
         self._carregar()
 
     def _carregar(self) -> None:
         documentos = self.sql.fetch_all()
+        self._hashes_indexados = {
+            doc.metadata.get("arquivo_hash")
+            for doc in documentos
+            if doc.metadata.get("arquivo_hash")
+        }
         if not documentos:
             return
         identidade = identidade_embedder(self.embedder)
@@ -186,13 +192,13 @@ class BaseConhecimento:
                     embedding_model=identidade,
                 )
             self._salvar_indice()
+            hash_arquivo = (metadados_base or {}).get("arquivo_hash")
+            if hash_arquivo:
+                self._hashes_indexados.add(hash_arquivo)
             return len(chunks)
 
     def ja_ingerido(self, hash_arquivo: str) -> bool:
-        return any(
-            doc.metadata.get("arquivo_hash") == hash_arquivo
-            for doc in self.sql.fetch_all()
-        )
+        return hash_arquivo in self._hashes_indexados
 
     def ingerir_resultados_web(self, resultados) -> int:
         """Indexa resultados externos válidos sem duplicar conteúdo já salvo."""
