@@ -209,3 +209,59 @@ def test_startup_usa_hashing_quando_api_de_embeddings_falha(tmp_path, monkeypatc
     assert base.vector.index is not None
     assert base.vector.index.shape == (1, base.embedder.dimension)
     assert app.test_client().get("/health").get_json()["documentos"] == 1
+
+def test_chat_indexa_resultados_web_automaticamente(tmp_path, monkeypatch):
+    import app as modulo_app
+
+    monkeypatch.setenv("WEB_SEARCH_ENABLED", "true")
+    monkeypatch.setenv("AAG_API_KEY", "chave-falsa-de-teste")
+    resultado_web = {
+        "title": "Guia de MCP",
+        "url": "https://example.org/guia-mcp",
+        "text": "MCP permite conectar modelos de IA a ferramentas externas.",
+        "content_hash": "hash-web-teste-001",
+        "source": "agentapigate_google",
+    }
+    monkeypatch.setattr(
+        modulo_app.AgentAPIGateClient, "search",
+        lambda self, query: [resultado_web],
+    )
+    app = create_app(
+        db_path=str(tmp_path / "web.db"),
+        index_path=str(tmp_path / "web.npy"),
+        admin_token="teste",
+        seed_demo=True,
+    )
+    cliente = app.test_client()
+    resposta = cliente.post(
+        "/api/chat", json={"mensagem": "Como funciona o protocolo MCP?"}
+    )
+    assert resposta.status_code == 200
+    assert cliente.get("/health").get_json()["documentos"] == 5
+    fontes = resposta.get_json()["fontes"]
+    assert any(f.get("url") == "https://example.org/guia-mcp" for f in fontes)
+
+
+def test_chat_continua_quando_pesquisa_web_falha(tmp_path, monkeypatch):
+    import app as modulo_app
+    from web_search_service import AgentAPIGateError
+
+    monkeypatch.setenv("WEB_SEARCH_ENABLED", "true")
+    monkeypatch.setenv("AAG_API_KEY", "chave-falsa-de-teste")
+
+    def falhar(self, query):
+        raise AgentAPIGateError("indisponível")
+
+    monkeypatch.setattr(modulo_app.AgentAPIGateClient, "search", falhar)
+    app = create_app(
+        db_path=str(tmp_path / "fallback.db"),
+        index_path=str(tmp_path / "fallback.npy"),
+        seed_demo=True,
+    )
+    resposta = app.test_client().post(
+        "/api/chat", json={"mensagem": "Explique machine learning"}
+    )
+    assert resposta.status_code == 200
+    assert "resposta" in resposta.get_json()
+    assert app.extensions["rag_base"].sql.count() == 4
+

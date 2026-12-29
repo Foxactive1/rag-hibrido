@@ -144,3 +144,10 @@ Redis compartilhado para rate limiting distribuído.
 ou instâncias. Até a migração e validação do pgvector, mantenha uma única
 instância/worker. O PostgreSQL continua sendo a fonte persistente dos textos;
 o arquivo vetorial é apenas cache reconstruível.
+
+
+## Pesquisa web opcional (AgentAPIGate)
+
+A branch `feature/agentapigate-web-retrieval` adiciona pesquisa Google externa opcional ao `POST /api/chat`. Configure `AAG_API_KEY` e `WEB_SEARCH_ENABLED=true` no ambiente de staging para ativar. Os resultados HTTP(S) são normalizados, limitados, deduplicados por hash e indexados automaticamente na persistência já configurada (Neon quando `DATABASE_URL` estiver presente). A API mantém os campos existentes; `fontes` recebe campos adicionais `url`, `titulo` e `origem`. Se a chave estiver ausente, a flag estiver desligada ou a pesquisa falhar, o RAG interno continua operando.
+
+Veja [docs/AGENTAPIGATE_WEB_RETRIEVAL.md](docs/AGENTAPIGATE_WEB_RETRIEVAL.md) para configuração, segurança e testes.
