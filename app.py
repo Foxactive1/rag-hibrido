@@ -291,7 +291,7 @@ def create_app(
         enable_async=True,
     )
     web_client = AgentAPIGateClient(
-        limit=int(os.getenv("WEB_SEARCH_LIMIT", "5")),
+        limit=os.getenv("WEB_SEARCH_LIMIT", "5"),
     )
     app.extensions["rag_base"] = base
     app.extensions["rag_engine"] = engine
