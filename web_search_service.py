@@ -6,6 +6,8 @@ limitados e indexados com URL/hash para deduplicação e rastreabilidade.
 import hashlib
 import logging
 import os
+import threading
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -25,7 +27,17 @@ class AgentAPIGateClient:
         self.api_key = api_key if api_key is not None else os.getenv("AAG_API_KEY")
         self.session = session or requests.Session()
         self.timeout = timeout
-        self.limit = max(1, min(int(limit), 10))
+        try:
+            parsed_limit = int(limit)
+        except (TypeError, ValueError):
+            parsed_limit = 5
+        self.limit = max(1, min(parsed_limit, 10))
+        try:
+            self.cache_ttl = max(0, int(os.getenv("WEB_SEARCH_CACHE_TTL", "300")))
+        except ValueError:
+            self.cache_ttl = 300
+        self._cache = {}
+        self._cache_lock = threading.Lock()
         self.enabled = (
             str(os.getenv("WEB_SEARCH_ENABLED", "false")).lower() == "true"
             if enabled is None else bool(enabled)
@@ -34,6 +46,14 @@ class AgentAPIGateClient:
     def search(self, query):
         if not self.enabled or not self.api_key:
             return []
+        cache_key = str(query).strip().lower()
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached and now - cached[0] < self.cache_ttl:
+                return [dict(item) for item in cached[1]]
+            if cached:
+                self._cache.pop(cache_key, None)
         try:
             response = self.session.get(
                 self.ENDPOINT,
@@ -45,7 +65,13 @@ class AgentAPIGateClient:
             payload = response.json()
         except (requests.RequestException, ValueError, TypeError) as exc:
             raise AgentAPIGateError("Pesquisa web indisponível") from exc
-        return self.normalize(payload)
+        results = self.normalize(payload)
+        if self.cache_ttl:
+            with self._cache_lock:
+                if len(self._cache) >= 256:
+                    self._cache.clear()
+                self._cache[cache_key] = (time.monotonic(), results)
+        return [dict(item) for item in results]
 
     @classmethod
     def normalize(cls, payload):
