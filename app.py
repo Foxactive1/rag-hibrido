@@ -30,6 +30,7 @@ import hmac
 import logging
 import os
 import threading
+from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
@@ -51,6 +52,7 @@ from query_engine import QueryEngine
 from ranker import Ranker
 from sql_engine import SQLEngine
 from vector_engine import VectorEngine
+from web_search_service import AgentAPIGateClient, AgentAPIGateError
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +194,25 @@ class BaseConhecimento:
             for doc in self.sql.fetch_all()
         )
 
+    def ingerir_resultados_web(self, resultados) -> int:
+        """Indexa resultados externos válidos sem duplicar conteúdo já salvo."""
+        total = 0
+        for item in resultados:
+            digest = item.get("content_hash")
+            if not digest or self.ja_ingerido(digest):
+                continue
+            metadados = {
+                "categoria": "web",
+                "author": item.get("source", "agentapigate_google"),
+                "fonte_tipo": "web",
+                "fonte_url": item["url"],
+                "fonte_titulo": item["title"],
+                "arquivo_hash": digest,
+                "capturado_em": datetime.now(timezone.utc).isoformat(),
+            }
+            total += self.ingerir_chunks([item["text"]], metadados)
+        return total
+
 
 def create_app(
     db_path: Optional[str] = None,
@@ -263,8 +284,12 @@ def create_app(
         answer_builder=AnswerBuilder(),
         enable_async=True,
     )
+    web_client = AgentAPIGateClient(
+        limit=int(os.getenv("WEB_SEARCH_LIMIT", "5")),
+    )
     app.extensions["rag_base"] = base
     app.extensions["rag_engine"] = engine
+    app.extensions["web_search_client"] = web_client
 
     # ------------------------------------------------------------------
     @app.get("/")
@@ -288,6 +313,19 @@ def create_app(
             return jsonify(erro="Mensagem vazia"), 400
         if len(mensagem) > MAX_MENSAGEM:
             return jsonify(erro=f"Mensagem acima de {MAX_MENSAGEM} caracteres"), 400
+        # Pesquisa externa opcional. Falhas do provedor nunca interrompem
+        # o caminho local; resultados válidos são indexados para consultas
+        # atuais (após ingestão) e futuras, com deduplicação por hash.
+        try:
+            resultados_web = web_client.search(mensagem)
+            max_index = max(0, min(int(os.getenv("WEB_SEARCH_MAX_INDEX", "5")), 10))
+            if max_index:
+                base.ingerir_resultados_web(resultados_web[:max_index])
+        except (AgentAPIGateError, ValueError, OSError):
+            logger.warning("Pesquisa/indexação web indisponível; usando RAG interno", exc_info=True)
+        except Exception:
+            logger.exception("Falha inesperada na camada web; usando RAG interno")
+
         resultado = engine.query(mensagem, embedder.embed(mensagem))
         if resultado.errors:
             return jsonify(erro="Erro ao processar a pergunta"), 500
@@ -300,7 +338,14 @@ def create_app(
             modo_resposta=resultado.answer.get("mode", "template"),
             citacoes=resultado.answer.get("citations", []),
             fontes=[
-                {"id": d.document_id, "trecho": d.text[:200], "score": d.score}
+                {
+                    "id": d.document_id,
+                    "trecho": d.text[:200],
+                    "score": d.score,
+                    "url": d.metadata.get("fonte_url"),
+                    "titulo": d.metadata.get("fonte_titulo"),
+                    "origem": d.metadata.get("fonte_tipo", "documento"),
+                }
                 for d in resultado.documents
             ],
         )
