@@ -14,8 +14,25 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import List, Optional
+
+
+def _validar_base_url(url: str) -> str:
+    """Falha fechado: só http/https com host (Ollama local ou da rede).
+
+    A URL vem do ambiente (OLLAMA_URL), não do usuário; validar o esquema
+    impede file:/ftp: e afins num valor mal configurado (Bandit B310).
+    http é esperado aqui: o Ollama local não serve TLS por padrão.
+    """
+    partes = urllib.parse.urlsplit(url)
+    if partes.scheme in {"http", "https"} and partes.hostname:
+        return url
+    raise EmbedderUnavailable(
+        "OLLAMA_URL inválida: use http:// ou https:// com host "
+        f"(ex.: http://localhost:11434). Recebido: {url!r}."
+    )
 
 
 class EmbedderUnavailable(RuntimeError):
@@ -26,7 +43,9 @@ class OllamaEmbedder:
     def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None,
                  timeout: int = 60):
         self.model = model or os.environ.get("EMBED_MODEL", "nomic-embed-text")
-        self.base_url = (base_url or os.environ.get("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
+        self.base_url = _validar_base_url(
+            (base_url or os.environ.get("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
+        )
         self.timeout = timeout
         self._dimension: Optional[int] = None
 
@@ -44,7 +63,9 @@ class OllamaEmbedder:
         )
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            # Esquema validado em _validar_base_url (http/https com host);
+            # URL vem do ambiente, não do usuário.
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")[:300]

@@ -40,7 +40,11 @@ class HashingEmbedder:
         for token in _tokens(texto):
             contagem[token] = contagem.get(token, 0) + 1
         for token, freq in contagem.items():
-            indice = int(hashlib.md5(token.encode("utf-8")).hexdigest(), 16) % self.dimension
+            # MD5 aqui não protege nada: é hashing trick (token -> índice
+            # do vetor). usedforsecurity=False declara isso (Bandit B324).
+            indice = int(
+                hashlib.md5(token.encode("utf-8"), usedforsecurity=False).hexdigest(), 16
+            ) % self.dimension
             vetor[indice] += 1.0 + math.log(freq)
         norma = math.sqrt(sum(v * v for v in vetor)) or 1.0
         return [v / norma for v in vetor]
