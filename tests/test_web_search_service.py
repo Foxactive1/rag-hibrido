@@ -78,3 +78,40 @@ def test_search_uses_ttl_cache_for_repeated_query(monkeypatch):
     assert first == second
     assert len(session.calls) == 1
 
+
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/admin",
+    "http://10.0.0.5/internal",
+    "http://[::1]/",
+    "https://user:password@example.com/private",
+    "http://localhost/",
+    "javascript:alert(1)",
+])
+def test_normalize_rejeita_destinos_locais_e_urls_com_credenciais(url):
+    assert AgentAPIGateClient.normalize({
+        "data": [{"url": url, "snippet": "conteúdo"}]
+    }) == []
+
+
+def test_search_limita_query_e_quantidade_de_resultados():
+    rows = [
+        {"url": f"https://example.com/{i}", "snippet": f"resultado {i}"}
+        for i in range(8)
+    ]
+    session = FakeSession(FakeResponse({"data": rows}))
+    client = AgentAPIGateClient("test-key", session=session, enabled=True, limit=3)
+    results = client.search("x" * 700)
+    assert len(results) == 3
+    assert len(session.calls[0][1]["params"]["q"]) == 500
+
+
+def test_hash_de_conteudo_muda_com_texto():
+    a = AgentAPIGateClient.normalize({
+        "data": [{"url": "https://example.com/a", "snippet": "texto A"}]
+    })[0]
+    b = AgentAPIGateClient.normalize({
+        "data": [{"url": "https://example.com/a", "snippet": "texto B"}]
+    })[0]
+    assert a["content_hash"] != b["content_hash"]
