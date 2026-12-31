@@ -265,3 +265,43 @@ def test_chat_continua_quando_pesquisa_web_falha(tmp_path, monkeypatch):
     assert "resposta" in resposta.get_json()
     assert app.extensions["rag_base"].sql.count() == 4
 
+
+
+def test_ingestao_em_lote_falha_sem_corromper_indice_ou_documentos(tmp_path):
+    from app import BaseConhecimento
+    from embedder import HashingEmbedder
+    from sql_engine import SQLEngine
+
+    db_path = str(tmp_path / "atomic.db")
+    sql = SQLEngine(db_path=db_path)
+    sql.add_document(
+        text="registro preexistente",
+        metadata={"categoria": "teste"},
+        annoy_id=99,
+        document_id=5,
+    )
+    base = BaseConhecimento(
+        db_path=db_path,
+        index_path=str(tmp_path / "atomic.npy"),
+        embedder=HashingEmbedder(dimension=1024),
+    )
+    # O próximo ID vetorial será 0, mas o document_id calculado será 1.
+    # Inserimos uma colisão para o segundo item do lote após sincronizar o índice.
+    base.sql.add_document(
+        text="colisao",
+        metadata={"categoria": "teste"},
+        annoy_id=100,
+        document_id=2,
+    )
+    tamanho_antes = len(base.vector.index)
+    total_antes = base.sql.count()
+
+    with pytest.raises(Exception):
+        base.ingerir_chunks(
+            ["primeiro chunk", "segundo chunk"],
+            {"categoria": "teste", "arquivo_hash": "atomic-hash"},
+        )
+
+    assert len(base.vector.index) == tamanho_antes
+    assert base.sql.count() == total_antes
+    assert not base.ja_ingerido("atomic-hash")

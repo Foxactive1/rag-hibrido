@@ -85,15 +85,36 @@ class NeonSQLEngine:
         return novo_id
 
     def add_documents(self, documentos: Iterable[Dict[str, Any]]) -> List[int]:
-        return [
-            self.add_document(
-                text=doc["text"],
-                metadata=doc.get("metadata"),
-                annoy_id=doc.get("annoy_id"),
-                document_id=doc.get("document_id"),
-            )
-            for doc in documentos
-        ]
+        """Insere um lote atomicamente, incluindo embeddings e identidade do modelo."""
+        lote = list(documentos)
+        if not lote:
+            return []
+        ids: List[int] = []
+        with self._lock, self._connect() as conn:
+            with conn.cursor() as cur:
+                for doc in lote:
+                    document_id = doc.get("document_id")
+                    annoy_id = doc.get("annoy_id", document_id)
+                    cur.execute(
+                        "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                        "embedding, embedding_model) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s) "
+                        "RETURNING document_id",
+                        (
+                            document_id, annoy_id, doc["text"],
+                            json.dumps(doc.get("metadata") or {}, ensure_ascii=False),
+                            json.dumps(list(doc["embedding"])) if doc.get("embedding") is not None else None,
+                            doc.get("embedding_model"),
+                        ),
+                    )
+                    ids.append(int(cur.fetchone()[0]))
+                    if document_id is None and doc.get("annoy_id") is None:
+                        cur.execute(
+                            "UPDATE documents SET annoy_id = %s WHERE document_id = %s",
+                            (ids[-1], ids[-1]),
+                        )
+            conn.commit()
+        self._query_cache.clear()
+        return ids
 
     # ------------------------------------------------------------------
     # Consultas

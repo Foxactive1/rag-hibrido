@@ -19,7 +19,8 @@ original do RAG continua normalmente. A falha externa não interrompe o chat.
 Cada resultado válido é armazenado como documento na persistência já usada
 pelo RAG (Neon quando `DATABASE_URL` estiver configurada). Metadados incluem
 URL, título, provedor, hash do conteúdo e data de captura. A URL é validada
-como HTTP(S), o texto é limitado e o hash evita reingestão repetida. Os
+como HTTP(S), rejeitando credenciais embutidas e hosts/IPs locais ou reservados;
+o texto é limitado e o hash evita reingestão repetida. Os
 resultados são embeddados pelo embedder já configurado e ficam disponíveis
 nas consultas seguintes. Nenhuma tabela ou dado existente é apagado.
 
@@ -37,3 +38,19 @@ controlado de custo. A API pública e seus campos de resposta permanecem iguais.
 ```bash
 python -m pytest -q tests/test_web_search_service.py
 ```
+
+
+## Consistência da ingestão
+
+A ingestão de chunks usa inserção em lote dentro de uma transação única no
+SQLite ou PostgreSQL. Se a gravação falhar, o índice vetorial em memória é
+restaurado ao estado anterior e o hash do arquivo não é marcado como ingerido.
+Os embeddings e a identidade do modelo são persistidos junto aos documentos.
+
+## Limites de concorrência
+
+O índice NumPy continua sendo local ao processo. A transação evita lotes
+parcialmente persistidos, mas não sincroniza índices entre workers ou
+instâncias. Até a adoção e validação do pgvector, opere com um único worker
+e uma única instância; não interprete a persistência Neon como garantia de
+consistência vetorial distribuída.
