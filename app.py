@@ -175,22 +175,39 @@ class BaseConhecimento:
     def ingerir_chunks(self, chunks, metadados_base) -> int:
         with self._lock:
             vetores = self.embedder.embed_many(chunks)
+            # Valida antes de alterar o índice ou persistir qualquer documento.
+            matriz = self.vector._validar_matriz(vetores)
+            indice_anterior = (
+                None if self.vector.index is None else self.vector.index.copy()
+            )
+            metadados_anteriores = dict(self.vector.metadata_store)
             ids = self.vector.add_embeddings(
-                vetores,
+                matriz,
                 metadatas=[{**metadados_base, "text": c} for c in chunks],
             )
             identidade = identidade_embedder(self.embedder)
-            for posicao, (annoy_id, chunk, vetor) in enumerate(
-                zip(ids, chunks, vetores)
-            ):
-                self.sql.add_document(
-                    text=chunk,
-                    metadata={**metadados_base, "chunk_indice": posicao},
-                    annoy_id=annoy_id,
-                    document_id=annoy_id + 1,
-                    embedding=vetor,
-                    embedding_model=identidade,
+            documentos = [
+                {
+                    "text": chunk,
+                    "metadata": {**metadados_base, "chunk_indice": posicao},
+                    "annoy_id": annoy_id,
+                    "document_id": annoy_id + 1,
+                    "embedding": vetor,
+                    "embedding_model": identidade,
+                }
+                for posicao, (annoy_id, chunk, vetor) in enumerate(
+                    zip(ids, chunks, vetores)
                 )
+            ]
+            try:
+                # SQLite e Neon implementam esta operação em uma transação única.
+                self.sql.add_documents(documentos)
+            except Exception:
+                # Mantém o índice em memória coerente se o commit SQL falhar.
+                self.vector.index = indice_anterior
+                self.vector.metadata_store = metadados_anteriores
+                self.vector.clear_cache()
+                raise
             self._salvar_indice()
             hash_arquivo = (metadados_base or {}).get("arquivo_hash")
             if hash_arquivo:
