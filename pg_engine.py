@@ -85,15 +85,31 @@ class NeonSQLEngine:
         return novo_id
 
     def add_documents(self, documentos: Iterable[Dict[str, Any]]) -> List[int]:
-        return [
-            self.add_document(
-                text=doc["text"],
-                metadata=doc.get("metadata"),
-                annoy_id=doc.get("annoy_id"),
-                document_id=doc.get("document_id"),
+        """Insere um lote atomicamente, incluindo embeddings e identidade do modelo."""
+        lote = list(documentos)
+        if not lote:
+            return []
+        valores = [
+            (
+                doc.get("document_id"),
+                doc.get("annoy_id", doc.get("document_id")),
+                doc["text"],
+                json.dumps(doc.get("metadata") or {}, ensure_ascii=False),
+                json.dumps(list(doc["embedding"])) if doc.get("embedding") is not None else None,
+                doc.get("embedding_model"),
             )
-            for doc in documentos
+            for doc in lote
         ]
+        with self._lock, self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                    "embedding, embedding_model) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s)",
+                    valores,
+                )
+            conn.commit()
+        self._query_cache.clear()
+        return [int(doc["document_id"]) for doc in lote]
 
     # ------------------------------------------------------------------
     # Consultas
