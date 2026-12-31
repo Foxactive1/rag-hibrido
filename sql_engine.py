@@ -15,6 +15,7 @@ Correções:
 - Índice inútil sobre ``json_extract(metadata, '$')`` removido.
 """
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -25,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 from tipos import Document, Strategy, VectorResult
 
 _CHAVE_VALIDA = re.compile(r"^[A-Za-z0-9_]+$")
+logger = logging.getLogger(__name__)
 _CACHE_MAX = 256
 
 
@@ -196,8 +198,28 @@ class SQLEngine:
             limit=max(limit, len(scores)),
             strict_mode=True,
         )
+        apos_filtro = len(documents)
+        fallback = False
+        if filters and not documents:
+            # Fallback anti-zero: filtro divergente/errado do parser não
+            # pode zerar candidatos vetoriais válidos (auditoria da metade
+            # lexical, 2026-12-31). Sem filtro, volta o vetor puro.
+            fallback = True
+            documents = self.fetch_documents(
+                annoy_ids=list(scores.keys()),
+                filters=None,
+                limit=max(limit, len(scores)),
+                strict_mode=True,
+            )
+        # Instrumentação por metade: só contagens, sem texto/filtro/segredo.
+        logger.info(
+            "hibrido candidatos_vetor=%d apos_filtro=%d fallback_anti_zero=%s",
+            len(scores), apos_filtro, "sim" if fallback else "nao",
+        )
         for doc in documents:
-            doc.retrieval_source = Strategy.HYBRID
+            doc.retrieval_source = (
+                Strategy.VECTOR_ONLY if fallback else Strategy.HYBRID
+            )
             doc.score = scores.get(doc.annoy_id, 0.0)
         documents.sort(key=lambda d: d.score, reverse=True)
         return documents[:limit]
