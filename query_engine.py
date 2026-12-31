@@ -318,4 +318,6 @@ class QueryEngine:
         try:
             self.close()
         except Exception:
-            pass
+            # Não engolir silencioso (Bandit B110): erro de fechamento
+            # vira mistério em produção sem um rastro em debug.
+            logger.debug("falha ao fechar QueryEngine no __del__", exc_info=True)

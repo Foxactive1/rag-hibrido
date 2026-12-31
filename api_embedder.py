@@ -25,8 +25,29 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import List, Optional
+
+_HOSTS_LOCAIS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _validar_api_url(url: str) -> str:
+    """Falha fechado: https obrigatório; http só para host local.
+
+    A URL vem do ambiente (EMBED_API_URL), não do usuário, mas validar o
+    esquema evita que um valor mal configurado (file:, ftp:, http para
+    fora) vaze a chave do provedor ou abra esquema inesperado (B310).
+    """
+    partes = urllib.parse.urlsplit(url)
+    if partes.scheme == "https" and partes.hostname:
+        return url
+    if partes.scheme == "http" and partes.hostname in _HOSTS_LOCAIS:
+        return url
+    raise EmbedderUnavailable(
+        "EMBED_API_URL inválida: use https:// (http só para localhost). "
+        f"Recebido esquema/host não permitido em {url!r}."
+    )
 
 _DIMENSOES_CONHECIDAS = {
     "jina-embeddings-v3": 1024,
@@ -71,9 +92,9 @@ class ApiEmbedder:
                 "embedder lexical removendo EMBEDDER."
             )
         self.model = (model or os.environ.get("EMBED_MODEL", "jina-embeddings-v3")).strip()
-        self.api_url = (api_url or os.environ.get(
+        self.api_url = _validar_api_url((api_url or os.environ.get(
             "EMBED_API_URL", "https://api.jina.ai/v1/embeddings"
-        )).strip()
+        )).strip())
         env_dim = os.environ.get("EMBED_DIMENSIONS")
         self.dimensions = dimensions or (int(env_dim) if env_dim else None)
         self.timeout = timeout
@@ -97,7 +118,9 @@ class ApiEmbedder:
             req.add_header("Content-Type", "application/json")
             req.add_header("Authorization", f"Bearer {self.api_key}")
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                # Esquema/host validados em _validar_api_url (https, ou
+                # http só localhost); URL vem do ambiente, não do usuário.
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 detalhe = exc.read().decode("utf-8", errors="replace")[:300]
