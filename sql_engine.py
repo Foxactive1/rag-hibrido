@@ -95,15 +95,34 @@ class SQLEngine:
             return novo_id
 
     def add_documents(self, documentos: Iterable[Dict[str, Any]]) -> List[int]:
-        return [
-            self.add_document(
-                text=doc["text"],
-                metadata=doc.get("metadata"),
-                annoy_id=doc.get("annoy_id"),
-                document_id=doc.get("document_id"),
+        """Insere um lote em uma única transação; embeddings são preservados."""
+        lote = list(documentos)
+        if not lote:
+            return []
+        valores = [
+            (
+                doc.get("document_id"),
+                doc.get("annoy_id", doc.get("document_id")),
+                doc["text"],
+                json.dumps(doc.get("metadata") or {}, ensure_ascii=False),
+                json.dumps(list(doc["embedding"])) if doc.get("embedding") is not None else None,
+                doc.get("embedding_model"),
             )
-            for doc in documentos
+            for doc in lote
         ]
+        with self.get_connection() as conn:
+            try:
+                conn.executemany(
+                    "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                    "embedding, embedding_model) VALUES (?, ?, ?, ?, ?, ?)",
+                    valores,
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        self._query_cache.clear()
+        return [int(doc["document_id"]) for doc in lote]
 
     # ------------------------------------------------------------------
     # Consultas
