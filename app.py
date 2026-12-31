@@ -27,8 +27,10 @@ subida. O ``annoy_id`` liga o chunk nas duas fontes.
 """
 import hashlib
 import hmac
+import json
 import logging
 import os
+import subprocess
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -237,6 +239,28 @@ class BaseConhecimento:
         return total
 
 
+def _assinatura_github_valida(corpo: bytes, assinatura: str, segredo: str) -> bool:
+    """Confere o HMAC SHA-256 que o GitHub manda em X-Hub-Signature-256."""
+    if not assinatura.startswith("sha256="):
+        return False
+    esperada = hmac.new(
+        segredo.encode("utf-8"), corpo, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(assinatura[len("sha256="):], esperada)
+
+
+def _git_pull(pasta: str) -> subprocess.CompletedProcess:
+    """Atualiza o checkout local. Lista de argumentos, sem shell: nada do
+    payload do webhook entra no comando, então não há injeção possível."""
+    return subprocess.run(
+        ["git", "-C", pasta, "pull", "--ff-only", "origin", "main"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
 def create_app(
     db_path: Optional[str] = None,
     index_path: Optional[str] = None,
@@ -420,6 +444,51 @@ def create_app(
         return jsonify(
             mensagem=f"Documento '{nome}' processado e indexado.",
             chunks_total=total,
+        )
+
+    @app.post("/github-webhook")
+    def github_webhook():
+        # Deploy automático (ex.: PythonAnywhere): push na main do GitHub
+        # dispara git pull no checkout local. Sem GITHUB_WEBHOOK_SECRET a
+        # rota recusa — webhook sem segredo é porta aberta para qualquer um
+        # forçar pull. O reload do web app continua manual (aba Web).
+        segredo = os.getenv("GITHUB_WEBHOOK_SECRET", "").strip()
+        if not segredo:
+            return jsonify(erro="Webhook desabilitado: defina GITHUB_WEBHOOK_SECRET"), 503
+        corpo = request.get_data(cache=True) or b""
+        assinatura = request.headers.get("X-Hub-Signature-256", "")
+        if not _assinatura_github_valida(corpo, assinatura, segredo):
+            return jsonify(erro="Assinatura inválida"), 401
+        evento = request.headers.get("X-GitHub-Event", "")
+        if evento == "ping":
+            return jsonify(status="ok", mensagem="pong")
+        if evento != "push":
+            return jsonify(status="ignorado", motivo=f"evento {evento or 'ausente'}")
+        try:
+            dados = json.loads(corpo.decode("utf-8")) if corpo else {}
+        except (ValueError, UnicodeDecodeError):
+            return jsonify(erro="Payload inválido"), 400
+        if dados.get("ref") != "refs/heads/main":
+            return jsonify(status="ignorado", motivo="push fora da main")
+        pasta = os.getenv("RAG_PROJECT_DIR") or os.path.dirname(
+            os.path.abspath(__file__)
+        )
+        try:
+            resultado = _git_pull(pasta)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("git pull do webhook falhou: %s", exc)
+            return jsonify(erro="git pull falhou"), 500
+        if resultado.returncode != 0:
+            logger.warning(
+                "git pull do webhook retornou %s: %s",
+                resultado.returncode, (resultado.stderr or "")[-500:],
+            )
+            return jsonify(erro="git pull falhou"), 500
+        logger.info("Webhook GitHub: git pull concluído em %s", pasta)
+        return jsonify(
+            status="ok",
+            mensagem="Código atualizado. Recarregue o web app para aplicar.",
+            saida=(resultado.stdout or "").strip()[-500:],
         )
 
     @app.errorhandler(EmbedderUnavailable)
