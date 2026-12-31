@@ -94,7 +94,9 @@ class NeonSQLEngine:
             with conn.cursor() as cur:
                 for doc in lote:
                     document_id = doc.get("document_id")
-                    annoy_id = doc.get("annoy_id", document_id)
+                    annoy_id = doc.get("annoy_id")
+                    if annoy_id is None:
+                        annoy_id = document_id
                     cur.execute(
                         "INSERT INTO documents (document_id, annoy_id, text, metadata, "
                         "embedding, embedding_model) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s) "
@@ -107,7 +109,7 @@ class NeonSQLEngine:
                         ),
                     )
                     ids.append(int(cur.fetchone()[0]))
-                    if document_id is None and doc.get("annoy_id") is None:
+                    if doc.get("annoy_id") is None and document_id is None:
                         cur.execute(
                             "UPDATE documents SET annoy_id = %s WHERE document_id = %s",
                             (ids[-1], ids[-1]),

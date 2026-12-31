@@ -104,7 +104,12 @@ class SQLEngine:
             try:
                 for doc in lote:
                     document_id = doc.get("document_id")
-                    annoy_id = doc.get("annoy_id", document_id)
+                    annoy_id = doc.get("annoy_id")
+                    if annoy_id is None:
+                        # Compatibilidade: None explícito também deve usar o ID do documento.
+                        # Quando ambos estão ausentes, usa valor temporário e corrige após
+                        # o SQLite gerar a chave primária.
+                        annoy_id = document_id if document_id is not None else -1
                     cursor = conn.execute(
                         "INSERT INTO documents (document_id, annoy_id, text, metadata, "
                         "embedding, embedding_model) VALUES (?, ?, ?, ?, ?, ?)",
@@ -116,7 +121,7 @@ class SQLEngine:
                         ),
                     )
                     novo_id = int(document_id if document_id is not None else cursor.lastrowid)
-                    if document_id is None and doc.get("annoy_id") is None:
+                    if doc.get("annoy_id") is None:
                         conn.execute(
                             "UPDATE documents SET annoy_id = ? WHERE document_id = ?",
                             (novo_id, novo_id),

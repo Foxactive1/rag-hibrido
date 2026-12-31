@@ -122,3 +122,42 @@ def test_integracao_neon_real():
     assert eng.count() >= 1
     docs = eng.fetch_documents(filters={"ano": 2026}, strict_mode=True)
     assert any(d.annoy_id == 999999 for d in docs)
+
+
+
+def test_add_documents_none_annoy_id_usa_document_id(engine):
+    ids = engine.add_documents([
+        {
+            "document_id": 42,
+            "annoy_id": None,
+            "text": "documento com fallback",
+            "metadata": {"origem": "teste"},
+            "embedding": [0.1, 0.2],
+            "embedding_model": "teste-model",
+        }
+    ])
+    assert ids == [7]
+    query, params = engine._conn_fake.executados[-1]
+    assert "RETURNING document_id" in query
+    assert params[0] == 42
+    assert params[1] == 42
+    assert params[4] == "[0.1, 0.2]"
+    assert params[5] == "teste-model"
+
+
+def test_add_documents_sem_ids_corrige_annoy_id_apos_identity(engine):
+    ids = engine.add_documents([
+        {"text": "documento sem IDs", "metadata": {}, "embedding": None}
+    ])
+    assert ids == [7]
+    inserts = [
+        (query, params) for query, params in engine._conn_fake.executados
+        if "INSERT INTO documents" in query
+    ]
+    updates = [
+        (query, params) for query, params in engine._conn_fake.executados
+        if query.startswith("UPDATE documents SET annoy_id")
+    ]
+    assert inserts[0][1][0] is None
+    assert inserts[0][1][1] is None
+    assert updates[-1][1] == (7, 7)
