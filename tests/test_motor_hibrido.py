@@ -366,3 +366,35 @@ def test_indice_nao_gravavel_nao_derruba_app(tmp_path):
     resposta = app.test_client().get("/health")
     assert resposta.status_code == 200
     assert resposta.get_json()["documentos"] == 4
+
+
+
+def test_sql_add_documents_none_annoy_id_usa_document_id():
+    engine = SQLEngine()
+    ids = engine.add_documents([
+        {
+            "document_id": 42,
+            "annoy_id": None,
+            "text": "documento com fallback",
+            "metadata": {"origem": "teste"},
+            "embedding": [0.1, 0.2],
+            "embedding_model": "teste-model",
+        }
+    ])
+    assert ids == [42]
+    docs = engine.fetch_documents(annoy_ids=[42], limit=10)
+    assert len(docs) == 1
+    assert docs[0].document_id == 42
+    assert docs[0].annoy_id == 42
+
+
+def test_sql_add_documents_sem_ids_gera_annoy_id():
+    engine = SQLEngine()
+    ids = engine.add_documents([
+        {"text": "documento sem IDs", "metadata": {}, "embedding": [0.3]}
+    ])
+    assert len(ids) == 1
+    docs = engine.fetch_documents(annoy_ids=ids, limit=10)
+    assert len(docs) == 1
+    assert docs[0].document_id == ids[0]
+    assert docs[0].annoy_id == ids[0]
