@@ -100,7 +100,7 @@ class AgentAPIGateClient:
                     or parsed.username is not None
                     or parsed.password is not None
                     or host == "localhost"
-                    or host.endswith((".localhost", ".local", ".内部"))
+                    or host.endswith((".localhost", ".local"))
                 ):
                     continue
                 try:
@@ -130,7 +130,7 @@ class AgentAPIGateClient:
             if not text:
                 continue
             seen.add(canonical)
-            digest = hashlib.sha256((canonical + "\\n" + text).encode("utf-8")).hexdigest()
+            digest = hashlib.sha256((canonical + "\n" + text).encode("utf-8")).hexdigest()
             normalized.append({
                 "title": title[:300],
                 "url": canonical,
