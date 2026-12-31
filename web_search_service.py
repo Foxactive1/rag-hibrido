@@ -4,11 +4,12 @@ Resultados externos são tratados como dados não confiáveis, normalizados,
 limitados e indexados com URL/hash para deduplicação e rastreabilidade.
 """
 import hashlib
+import ipaddress
 import logging
 import os
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 import requests
 
@@ -46,7 +47,10 @@ class AgentAPIGateClient:
     def search(self, query):
         if not self.enabled or not self.api_key:
             return []
-        cache_key = str(query).strip().lower()
+        query_text = str(query).strip()[:500]
+        if not query_text:
+            return []
+        cache_key = query_text.lower()
         now = time.monotonic()
         with self._cache_lock:
             cached = self._cache.get(cache_key)
@@ -57,7 +61,7 @@ class AgentAPIGateClient:
         try:
             response = self.session.get(
                 self.ENDPOINT,
-                params={"q": str(query)[:500], "limit": self.limit, "format": "compact"},
+                params={"q": query_text, "limit": self.limit, "format": "compact"},
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 timeout=self.timeout,
             )
@@ -65,7 +69,7 @@ class AgentAPIGateClient:
             payload = response.json()
         except (requests.RequestException, ValueError, TypeError) as exc:
             raise AgentAPIGateError("Pesquisa web indisponível") from exc
-        results = self.normalize(payload)
+        results = self.normalize(payload)[:self.limit]
         if self.cache_ttl:
             with self._cache_lock:
                 if len(self._cache) >= 256:
@@ -87,10 +91,35 @@ class AgentAPIGateClient:
             if not isinstance(row, dict):
                 continue
             url = str(row.get("url") or row.get("link") or row.get("href") or "").strip()
-            parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            try:
+                parsed = urlsplit(url)
+                host = (parsed.hostname or "").lower().rstrip(".")
+                if (
+                    parsed.scheme not in ("http", "https")
+                    or not host
+                    or parsed.username is not None
+                    or parsed.password is not None
+                    or host == "localhost"
+                    or host.endswith((".localhost", ".local", ".内部"))
+                ):
+                    continue
+                try:
+                    endereco = ipaddress.ip_address(host)
+                except ValueError:
+                    endereco = None
+                if endereco is not None and (
+                    endereco.is_private or endereco.is_loopback
+                    or endereco.is_link_local or endereco.is_reserved
+                    or endereco.is_multicast or endereco.is_unspecified
+                ):
+                    continue
+                # Acesso a porta inválida também é rejeitado pelo parser.
+                _ = parsed.port
+                if len(url) > 2048:
+                    continue
+            except (ValueError, UnicodeError):
                 continue
-            canonical = url.split("#", 1)[0].rstrip("/")
+            canonical = parsed._replace(fragment="").geturl().rstrip("/")
             if canonical in seen:
                 continue
             title = str(row.get("title") or row.get("name") or parsed.netloc).strip()
