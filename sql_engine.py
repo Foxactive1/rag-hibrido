@@ -99,30 +99,35 @@ class SQLEngine:
         lote = list(documentos)
         if not lote:
             return []
-        valores = [
-            (
-                doc.get("document_id"),
-                doc.get("annoy_id", doc.get("document_id")),
-                doc["text"],
-                json.dumps(doc.get("metadata") or {}, ensure_ascii=False),
-                json.dumps(list(doc["embedding"])) if doc.get("embedding") is not None else None,
-                doc.get("embedding_model"),
-            )
-            for doc in lote
-        ]
+        ids: List[int] = []
         with self.get_connection() as conn:
             try:
-                conn.executemany(
-                    "INSERT INTO documents (document_id, annoy_id, text, metadata, "
-                    "embedding, embedding_model) VALUES (?, ?, ?, ?, ?, ?)",
-                    valores,
-                )
+                for doc in lote:
+                    document_id = doc.get("document_id")
+                    annoy_id = doc.get("annoy_id", document_id)
+                    cursor = conn.execute(
+                        "INSERT INTO documents (document_id, annoy_id, text, metadata, "
+                        "embedding, embedding_model) VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            document_id, annoy_id, doc["text"],
+                            json.dumps(doc.get("metadata") or {}, ensure_ascii=False),
+                            json.dumps(list(doc["embedding"])) if doc.get("embedding") is not None else None,
+                            doc.get("embedding_model"),
+                        ),
+                    )
+                    novo_id = int(document_id if document_id is not None else cursor.lastrowid)
+                    if document_id is None and doc.get("annoy_id") is None:
+                        conn.execute(
+                            "UPDATE documents SET annoy_id = ? WHERE document_id = ?",
+                            (novo_id, novo_id),
+                        )
+                    ids.append(novo_id)
                 conn.commit()
             except Exception:
                 conn.rollback()
                 raise
         self._query_cache.clear()
-        return [int(doc["document_id"]) for doc in lote]
+        return ids
 
     # ------------------------------------------------------------------
     # Consultas
