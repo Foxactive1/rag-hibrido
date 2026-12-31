@@ -22,7 +22,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python main.py          # demo offline, sem chave
 pip install pytest
-python -m pytest -q     # 29 testes
+python -m pytest -q     # suíte completa de testes
 ```
 
 Sem `GROQ_API_KEY`, o parser usa o fallback determinístico (intent
@@ -151,3 +151,18 @@ o arquivo vetorial é apenas cache reconstruível.
 A branch `feature/agentapigate-web-retrieval` adiciona pesquisa Google externa opcional ao `POST /api/chat`. Configure `AAG_API_KEY` e `WEB_SEARCH_ENABLED=true` no ambiente de staging para ativar. Os resultados HTTP(S) são normalizados, limitados, deduplicados por hash e indexados automaticamente na persistência já configurada (Neon quando `DATABASE_URL` estiver presente). A API mantém os campos existentes; `fontes` recebe campos adicionais `url`, `titulo` e `origem`. Se a chave estiver ausente, a flag estiver desligada ou a pesquisa falhar, o RAG interno continua operando.
 
 Veja [docs/AGENTAPIGATE_WEB_RETRIEVAL.md](docs/AGENTAPIGATE_WEB_RETRIEVAL.md) para configuração, segurança e testes.
+
+
+## Consistência de ingestão e pesquisa externa
+
+A ingestão de chunks é executada em lote transacional no SQLite/Neon,
+incluindo os embeddings e a identidade do modelo. Em caso de falha SQL,
+o índice vetorial do processo é restaurado para o estado anterior.
+A pesquisa AgentAPIGate limita consultas e resultados, rejeita URLs com
+credenciais embutidas e destinos locais/reservados e mantém hash de
+conteúdo para deduplicação.
+
+**Limitação operacional:** o índice NumPy permanece local ao processo.
+Até pgvector ser implementado e validado, use um único worker e uma única
+instância para evitar divergência entre índices. Neon garante persistência
+dos documentos, não sincronização do índice vetorial entre processos.
